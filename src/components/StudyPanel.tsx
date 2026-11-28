@@ -2,16 +2,17 @@
 
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Reveal } from "@/lib/server/questions";
+import { BLOCKS, thinkingSteps } from "@/lib/study/blocks";
 import type { Summary, Theory } from "@/lib/study/content";
 import { Icon, type IconName } from "./StudyIcons";
 
 type CardId = "teoria" | "dica" | "raciocinio" | "resumo";
 
 const CARDS: { id: CardId; title: string; lead: string; icon: IconName; tone: string }[] = [
-  { id: "teoria", title: "Revisão do tema", lead: "A teoria por trás", icon: "book", tone: "sky" },
-  { id: "dica", title: "Dica de ouro", lead: "Macete e armadilha", icon: "bulb", tone: "gold" },
-  { id: "raciocinio", title: "Como pensar", lead: "Passo a passo", icon: "chat", tone: "violet" },
-  { id: "resumo", title: "Resumo", lead: "Para revisar rápido", icon: "pill", tone: "ok" },
+  { id: "teoria", ...BLOCKS.topic_review, icon: "book", tone: "sky" },
+  { id: "dica", ...BLOCKS.gold_tip, icon: "bulb", tone: "gold" },
+  { id: "raciocinio", ...BLOCKS.how_to_think, icon: "chat", tone: "violet" },
+  { id: "resumo", ...BLOCKS.quick_summary, icon: "pill", tone: "ok" },
 ];
 
 export function TheoryView({ theory }: { theory: Theory }) {
@@ -148,7 +149,15 @@ export function StudyPanel({ reveal, wrong }: { reveal: Reveal; wrong: boolean }
           {current.id === "raciocinio" && (
             <>
               <h4 className="study-sub">Raciocínio clínico</h4>
-              <p>{reveal.reasoning}</p>
+              {thinkingSteps(reveal.reasoning).length > 1 ? (
+                <ol className="study-list" style={{ listStyle: "decimal" }}>
+                  {thinkingSteps(reveal.reasoning).map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ol>
+              ) : (
+                <p>{reveal.reasoning}</p>
+              )}
               <h4 className="study-sub">O que a prova quer de você</h4>
               <p>{reveal.competencyNote}</p>
             </>

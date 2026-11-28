@@ -12,6 +12,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         <Link href="/admin" className="btn btn-ghost btn-sm">
           Caixa de exceções
         </Link>
+        <Link href="/admin/fabrica" className="btn btn-ghost btn-sm">
+          Fábrica
+        </Link>
         <Link href="/admin/moderacao" className="btn btn-ghost btn-sm">
           Moderação
         </Link>
