@@ -616,7 +616,7 @@ export async function publishItem(db: Db, itemId: string) {
   const batch = await getBatch(db, item.batch_id);
   if (!batch) throw new FactoryError("Lote não encontrado.");
   if (batch.provider === "simulado") throw new FactoryError("Item de simulação nunca vai ao ar.");
-  if (item.content.options.length !== 4) throw new FactoryError("O app só aceita questões de 4 alternativas. Use a exportação em JSON.");
+  if (item.content.options.length < 4 || item.content.options.length > 5) throw new FactoryError("O app aceita questões de 4 ou 5 alternativas.");
 
   const lot = toLot(`fabrica-${batch.id.slice(0, 8)}`, [asExportable(item)], `Fábrica: ${batch.name}`);
   await importLot(db, lot, { publish: true });

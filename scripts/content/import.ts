@@ -108,7 +108,7 @@ export async function importLot(db: SupabaseClient, lot: Lot, options: { publish
         .upsert(
           {
             slug: q.slug,
-            track_id: exam?.track_id ?? "enamed",
+            track_id: exam?.track_id ?? (q.options.length === 5 ? "residencia" : "enamed"),
             area_id: q.area_id,
             competency_id: q.competency_id,
             theme: q.theme,

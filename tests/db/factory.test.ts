@@ -1,14 +1,19 @@
 // Fábrica contra o Supabase local: orçamento, cache, auditoria, revisão, publicação e fechamento por RLS.
 // Usa o modelo simulado (ou um falso), sem chamar nada de fora, e apaga o que cria.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { runJobs } from "../../scripts/factory/deepen";
 import { runBatch } from "../../scripts/factory/pipeline";
 import { simulated, type Llm } from "../../scripts/factory/providers";
 import { seed } from "../../scripts/factory/seed";
 import { bankRow } from "../../scripts/factory/study";
 import * as jobs from "@/lib/factory/jobs";
+import { submitAnswer } from "@/lib/server/answers";
+import { randomUUID } from "node:crypto";
 import * as store from "@/lib/factory/store";
-import { createUser, db } from "./helpers";
+import { createQuestions, createUser, db, makePremium } from "./helpers";
+
+vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 
 const batches: string[] = [];
 let original: store.Settings;
@@ -299,5 +304,27 @@ describe("aprofundamento de uma questão de referência", () => {
         : simulated(request);
     await runJobs(db(), { models: { draft: simulated, check }, targets: [bankId], log: () => {} });
     expect((await bankRow(db(), bankId)).comment_status).toBe("divergente");
+  });
+});
+
+describe("questão de 5 alternativas no app", () => {
+  const ids: string[] = [];
+  afterAll(async () => {
+    await db().from("questions").delete().in("id", ids);
+  });
+
+  it("aceita responder a 5ª alternativa e conta na estatística", async () => {
+    const [q] = await createQuestions(1, "clinica", { options: ["um", "dois", "três", "quatro", "cinco"], track_id: "residencia" });
+    ids.push(q.id);
+    const user = await createUser();
+    await makePremium(user.id);
+    await submitAnswer(user.id, { questionId: q.id, mode: "training", context: randomUUID(), selected: 4, confidence: "certeza" });
+    const { data } = await db().from("item_stats").select("option_counts").eq("question_id", q.id).single();
+    expect(data!.option_counts).toHaveLength(5);
+    expect(data!.option_counts[4]).toBe(1);
+  });
+
+  it("recusa questão com 6 alternativas", async () => {
+    await expect(createQuestions(1, "clinica", { options: ["1", "2", "3", "4", "5", "6"] })).rejects.toBeTruthy();
   });
 });

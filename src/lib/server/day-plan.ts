@@ -47,7 +47,8 @@ async function studyPools(userId: string, day: string): Promise<{ fresh: Pool; w
       .eq("status", "published")
       .in("license", PLAYABLE_LICENSES)
       .eq("annulled", false)
-      .is("outdated_note", null),
+      .is("outdated_note", null)
+      .neq("track_id", "residencia"),
     db.from("answers").select("question_id, is_correct, created_at").eq("user_id", userId).order("created_at"),
     db.from("srs_cards").select("question_id, due").eq("user_id", userId).lte("due", new Date().toISOString()),
     getDailyIds(day),

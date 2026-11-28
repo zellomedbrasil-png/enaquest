@@ -25,7 +25,8 @@ export async function startLevelTest(): Promise<{ id: string; questions: PublicQ
   await enforceRateLimit(`nivel:inicio:${await visitorKey()}`, 6, 3600);
   const db = admin();
   const [{ data: pool }, { data: areas }] = await Promise.all([
-    playable(db.from("questions").select("id, area_id")),
+    // O teste de nível é calibrado para o ENAMED: sem as provas de residência.
+    playable(db.from("questions").select("id, area_id")).neq("track_id", "residencia"),
     db.from("matrix_areas").select("id, exam_share"),
   ]);
   if (!pool?.length) throw new AppError("not_found", "O teste está indisponível no momento.");
