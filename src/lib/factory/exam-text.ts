@@ -53,8 +53,12 @@ export function cleanExamText(text: string): string {
 
 type Mark = { index: number; end: number; letter: string };
 
+// Uma questão não passa disso. O limite mantém a leitura rápida em apostilas de centenas de páginas.
+const MAX_QUESTION = 12_000;
+
 /** Marcas de alternativa em ordem (A, B, C, D e talvez E). Fora de ordem não conta. */
-function optionMarks(body: string): Mark[] {
+function optionMarks(input: string): Mark[] {
+  const body = input.slice(0, MAX_QUESTION);
   const patterns = [
     // "A)", "(A)", "a)", "A.", "A -", ou a letra sozinha na linha.
     /^[ \t]*(?:\(([A-Ea-e])\)|([A-Ea-e])\)|([A-E])\.(?=\s)|([A-E])[ \t]*[-–—](?=\s)|([A-E])[ \t]*$)[ \t]*/gm,
@@ -118,8 +122,19 @@ export function parseExam(input: string, answerKey = new Map<number, string>()):
   let text = cleanExamText(input);
   const key = new Map(answerKey);
 
+  // Parte comentada (apostilas): dela só interessa a letra de cada questão. O comentário não é lido.
+  const commented = /^[ \t]*gabarito comentado[ \t]*$/im.exec(text);
+  if (commented) {
+    const tail = text.slice(commented.index);
+    for (const m of tail.matchAll(/^[ \t]*quest[ãa]o[ \t]+(\d{1,3})\b(?:(?!^[ \t]*quest[ãa]o[ \t]+\d)[\s\S])*?^[ \t]*gabarito[ \t]*:[ \t]*(anulada|[A-E])\b/gim)) {
+      const value = m[2].toUpperCase();
+      if (!key.has(Number(m[1]))) key.set(Number(m[1]), value.length === 1 ? value : ANNULLED);
+    }
+    text = text.slice(0, commented.index);
+  }
+
   // Gabarito no fim do próprio caderno.
-  const heading = /^[ \t]*gabarito(?: oficial| definitivo| preliminar)?[ \t]*$/im.exec(text);
+  const heading = /^[ \t]*gabarito(?: geral| oficial| definitivo| preliminar)?[ \t]*$/im.exec(text);
   if (heading) {
     const tail = parseAnswerKey(text.slice(heading.index + heading[0].length));
     if (tail.size >= 3) {
@@ -158,6 +173,14 @@ export function parseExam(input: string, answerKey = new Map<number, string>()):
     if (options.some((o) => o.length > 400)) warnings.push("Alternativa muito longa: pode ter engolido outro texto.");
     if (stem.split(" ").length < 5) warnings.push("Enunciado curto demais.");
     questions.push({ number: segment.number, stem, options, key: letter, annulled, warnings });
+  }
+  // Buraco na numeração é questão perdida na leitura: avisa em vez de sumir calada.
+  const numbers = new Set([...questions.map((q) => q.number), ...errors.map((e) => Number(e.at.replace(/\D/g, "")))].filter((n): n is number => Boolean(n)));
+  if (numbers.size > 1) {
+    const [first, last] = [Math.min(...numbers), Math.max(...numbers)];
+    for (let n = first + 1; n < last && errors.length < 200; n++) {
+      if (!numbers.has(n)) errors.push({ at: `questão ${n}`, message: "Não apareceu na leitura. Confira no original e cole à parte." });
+    }
   }
   if (!questions.length && !errors.length) {
     errors.push({ at: "arquivo", message: "Não encontrei questões. Cada uma precisa de enunciado e alternativas de A a D (ou E)." });

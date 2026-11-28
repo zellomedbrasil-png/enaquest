@@ -17,8 +17,10 @@ def page_text(page):
     middle = page.rect.width / 2
     left = [b for b in blocks if b[2] <= middle + 8]
     right = [b for b in blocks if b[0] >= middle - 8]
-    # Só trata como duas colunas quando os dois lados têm texto de verdade.
-    if len(left) >= 3 and len(right) >= 3 and len(left) + len(right) >= 0.8 * len(blocks):
+    # Só trata como duas colunas quando os dois lados têm texto de verdade (não um número de página à direita).
+    total = sum(len(b[4]) for b in blocks) or 1
+    sides = [sum(len(b[4]) for b in side) / total for side in (left, right)]
+    if min(sides) >= 0.25 and sum(sides) >= 0.7:
         columns_top = min(b[1] for b in left + right)
         wide = [b for b in blocks if b not in left and b not in right]
         ordered = (

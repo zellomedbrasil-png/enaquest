@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { DEFAULT_BOARDS } from "@/lib/factory/boards";
+import { retryJobs } from "@/lib/factory/jobs";
 import * as store from "@/lib/factory/store";
 import { slugify } from "@/lib/factory/text";
 import { AREA_IDS, BoardProfileSchema, DIFFICULTIES, PROVIDERS, UnitSchema } from "@/lib/factory/types";
@@ -50,15 +51,26 @@ async function requireAdmin() {
 
 export async function saveBudgetAction(form: FormData) {
   await requireEditor();
-  await run(BASE, async () => {
+  await run(`${BASE}/custos`, async () => {
     await requireAdmin();
     await store.saveSettings(admin(), {
       daily_limit_usd: Number(text(form, "daily") || 0),
       monthly_limit_usd: Number(text(form, "monthly") || 0),
+      job_limit_usd: Number(text(form, "job") || 0),
       price_input_usd: Number(text(form, "priceIn") || 0),
       price_output_usd: Number(text(form, "priceOut") || 0),
+      draft_model: text(form, "draft") || "gemma4:e4b",
+      check_model: text(form, "check"),
     });
-    return "Tetos gravados.";
+    return "Tetos e modelos gravados.";
+  });
+}
+
+export async function retryJobsAction(form: FormData) {
+  await requireEditor();
+  await run(`${BASE}/custos`, async () => {
+    const from = z.enum(["erro", "aguardando_conferencia"]).parse(form.get("from"));
+    return `${await retryJobs(admin(), from)} trabalhos voltaram para a fila.`;
   });
 }
 

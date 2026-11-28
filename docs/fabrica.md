@@ -128,6 +128,17 @@ Cada passo muda o site de verdade e precisa da sua autorização:
 
 O worker não roda na Vercel: ele precisa de um computador ligado (o seu, para o modelo local).
 
+## Provas de residência, colagem e aprofundamento
+
+1. **Colar e importar** (`/admin/fabrica/entrada`): cole questões, envie o PDF da prova ou um arquivo. Nada entra no banco sem a conferência.
+2. **Worker ligado**: `npm run fabrica -- worker` (fica esperando trabalho; `--uma-vez` processa o que há e sai). Ele lê PDF, classifica, comenta, monta a unidade de conhecimento e cria as inéditas.
+3. **Revisão** (`/admin/fabrica/revisao`): fila única. Atalhos: A aprova, Shift+A aprova e publica (só questões geradas), R reprova (com motivo), J e K navegam, E edita.
+4. **Bancas**: "Recalcular do banco" ajusta o perfil com as provas importadas. Vira "Medido" com 60 classificações conferidas.
+
+A IA local escreve o rascunho. A conferência é de um modelo pago e só roda com tetos acima de zero (Custos e worker) e `OPENROUTER_API_KEY`. Sem isso, o comentário fica aguardando.
+
+Questões de 5 alternativas publicadas vão para a trilha `residencia`: aparecem no Treino, mas não no Plantão, no plano do dia nem no teste de nível. Questões de prova importadas ficam no banco da fábrica; esta versão não publica o texto original delas.
+
 ## Limites conhecidos
 
 - O modelo local é pequeno. Há erros clínicos que a auditoria automática não pega: **todo rascunho precisa de leitura médica**.
@@ -136,7 +147,8 @@ O worker não roda na Vercel: ele precisa de um computador ligado (o seu, para o
 - A grade e a classificação de área usam palavras-chave; a especialidade pode sair genérica.
 - Similaridade é por texto, não por sentido: dois casos iguais com outras palavras passam.
 - Só há unidades para as áreas do acervo; tema novo exige cadastrar a unidade, com fonte cadastrada.
-- O app aceita 4 alternativas; bancas de 5 só exportam.
+- O modelo local erra classificação (já trocou infarto com supra por sem supra) mesmo com confiança alta: confira antes de recalcular o perfil de uma banca.
+- PDF digitalizado (só imagem) não é lido: falta OCR. Figuras das provas não são importadas.
 
 ## Plano de expansão
 

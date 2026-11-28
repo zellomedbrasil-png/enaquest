@@ -1,5 +1,5 @@
 import type { StyleStats } from "@/lib/factory/boards";
-import { listBoards, must } from "@/lib/factory/store";
+import { listBoards } from "@/lib/factory/store";
 import { AREA_IDS, AREA_NAMES, DIFFICULTIES, type Board } from "@/lib/factory/types";
 import { requireEditor } from "@/lib/server/session";
 import { admin } from "@/lib/supabase/admin";

@@ -1,111 +1,107 @@
 import Link from "next/link";
-import { batchSummaries, getSettings, getSpend, studentPerformance } from "@/lib/factory/store";
+import { jobCounts, workerState } from "@/lib/factory/jobs";
+import { reviewHref, reviewQueue } from "@/lib/factory/review";
+import { getSettings, getSpend, must } from "@/lib/factory/store";
 import { requireEditor } from "@/lib/server/session";
 import { admin } from "@/lib/supabase/admin";
-import { formatDateTime } from "@/lib/ui/labels";
-import { saveBudgetAction } from "./actions";
-import { Messages, STATUS_LABEL, usd, type Query } from "./ui";
+import { Messages, usd, type Query } from "./ui";
 
+/** O que fazer agora. */
 export default async function FactoryHome({ searchParams }: { searchParams: Query }) {
-  const { profile } = await requireEditor();
+  await requireEditor();
   const db = admin();
-  const [query, batches, settings, spend, performance] = await Promise.all([
+  const [query, queue, counts, worker, settings, spend, imports, approved] = await Promise.all([
     searchParams,
-    batchSummaries(db),
+    reviewQueue(db),
+    jobCounts(db),
+    workerState(db),
     getSettings(db),
     getSpend(db),
-    studentPerformance(db),
+    must<{ id: string; filename: string }[]>(db.from("factory_imports").select("id, filename").eq("status", "revisar").order("created_at", { ascending: false }).limit(5)),
+    db.from("factory_items").select("id", { count: "exact", head: true }).eq("status", "aprovado"),
   ]);
-  const isAdmin = profile.role === "admin";
+  const waiting = counts.pendente + counts.rodando;
+  const divergent = queue.filter((e) => e.reason === "Conferente discordou").length;
+  const kpi = (value: string | number, label: string) => (
+    <li className="kpi" style={{ gridTemplateColumns: "1fr" }}>
+      <span className="kpi-value">{value}</span>
+      <span className="kpi-label">{label}</span>
+    </li>
+  );
 
   return (
-    <div style={{ display: "grid", gap: 18 }}>
+    <div style={{ display: "grid", gap: 14 }}>
       <Messages query={query} />
 
-      <section className="card" aria-labelledby="orcamento">
-        <h2 id="orcamento" style={{ fontSize: 18 }}>
-          Orçamento externo
-        </h2>
-        <p style={{ margin: "6px 0" }}>
-          Hoje: <strong>{usd(spend.today)}</strong> de {usd(settings.daily_limit_usd)} · No mês: <strong>{usd(spend.month)}</strong> de{" "}
-          {usd(settings.monthly_limit_usd)}
-        </p>
-        <p className="muted" style={{ fontSize: 13.5 }}>
-          Com teto zero, nenhuma chamada paga acontece. Modelo local (Ollama) não consome orçamento. Ao bater em um teto, o lote pausa sozinho.
-        </p>
-        {isAdmin && (
-          <form action={saveBudgetAction} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end", marginTop: 8 }}>
-            {(
-              [
-                ["daily", "Teto diário (US$)", settings.daily_limit_usd],
-                ["monthly", "Teto mensal (US$)", settings.monthly_limit_usd],
-                ["priceIn", "Preço entrada (US$/M tokens)", settings.price_input_usd],
-                ["priceOut", "Preço saída (US$/M tokens)", settings.price_output_usd],
-              ] as const
-            ).map(([name, label, value]) => (
-              <label key={name} className="label" style={{ display: "grid", gap: 4 }}>
-                {label}
-                <input className="input" name={name} type="number" min="0" step="0.01" defaultValue={value} style={{ width: 170 }} />
-              </label>
-            ))}
-            <button className="btn btn-primary btn-sm">Gravar tetos</button>
-          </form>
-        )}
+      <ul className="kpi-grid" aria-label="Situação">
+        {kpi(queue.length, "esperando sua revisão")}
+        {kpi(divergent, "com divergência do conferente")}
+        {kpi(waiting, "trabalhos na fila")}
+        {kpi(usd(spend.month), `gasto no mês (teto ${usd(settings.monthly_limit_usd)})`)}
+      </ul>
+
+      {!worker.alive && (waiting > 0 || counts.aguardando_conferencia > 0) && (
+        <div className="alert alert-error">
+          O worker está parado e há trabalho esperando. No computador: <code>npm run fabrica -- worker</code>
+        </div>
+      )}
+      {counts.aguardando_conferencia > 0 && (
+        <div className="alert alert-info">
+          {counts.aguardando_conferencia} comentários aguardam a conferência paga. Ajuste os tetos em <Link href="/admin/fabrica/custos">Custos e worker</Link>, ou revise
+          você mesmo na fila.
+        </div>
+      )}
+      {counts.erro > 0 && (
+        <div className="alert alert-error">
+          {counts.erro} trabalhos com erro. <Link href="/admin/fabrica/custos">Ver e repetir</Link>
+        </div>
+      )}
+
+      <section className="card" style={{ display: "grid", gap: 8 }}>
+        <h2 style={{ fontSize: 18 }}>Trazer questões</h2>
+        <p className="muted">Cole uma questão ou envie uma prova. A fábrica classifica, comenta e aprende o assunto.</p>
+        <div>
+          <Link href="/admin/fabrica/entrada" className="btn btn-primary btn-sm">
+            Colar ou importar
+          </Link>
+        </div>
       </section>
 
-      <section style={{ display: "grid", gap: 8 }}>
-        <h2 style={{ fontSize: 18 }}>Lotes ({batches.length})</h2>
-        {batches.map((batch) => {
-          const done = batch.counts.rascunho + batch.counts.aprovado + batch.counts.publicado + batch.counts.reprovado;
-          return (
-            <article key={batch.id} className="card">
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <Link href={`/admin/fabrica/lote/${batch.id}`} style={{ fontWeight: 700, marginRight: "auto" }}>
-                  {batch.name}
-                </Link>
-                <span className="pill">{STATUS_LABEL[batch.status]}</span>
-                <span className="pill">{batch.provider}</span>
-              </div>
-              {batch.pause_reason && <p className="muted">{batch.pause_reason}</p>}
-              <p style={{ fontSize: 14.5, marginTop: 6 }}>
-                {done} de {batch.quantity} produzidas · {batch.counts.aprovado + batch.counts.publicado} aprovadas · {batch.counts.publicado} publicadas ·{" "}
-                {batch.counts.erro} com erro
-              </p>
-              <p className="muted" style={{ fontSize: 14 }}>
-                Passaram na auditoria: {batch.auditPassRate === null ? "sem dados" : `${Math.round(batch.auditPassRate * 100)}%`} (
-                {batch.audit.bloqueado} bloqueadas) · Custo do lote: {usd(batch.cost)} · Por aprovada:{" "}
-                {batch.costPerApproved === null ? "nenhuma aprovada ainda" : usd(batch.costPerApproved)} · {batch.tokens.toLocaleString("pt-BR")} tokens ·{" "}
-                {Math.round(batch.seconds / 60)} min de modelo · {formatDateTime(batch.created_at)}
-              </p>
-            </article>
-          );
-        })}
-        {!batches.length && (
-          <p className="dim">
-            Nenhum lote ainda. Semeie o conhecimento (<code>npm run fabrica -- semear</code>) e crie o primeiro.
-          </p>
-        )}
-      </section>
+      {imports.length > 0 && (
+        <section className="card" style={{ display: "grid", gap: 6 }}>
+          <h2 style={{ fontSize: 18 }}>Leituras para conferir</h2>
+          {imports.map((row) => (
+            <Link key={row.id} href={`/admin/fabrica/entrada/${row.id}`}>
+              {row.filename}
+            </Link>
+          ))}
+        </section>
+      )}
 
-      <section className="card">
-        <h2 style={{ fontSize: 18 }}>Desempenho dos alunos nas questões da fábrica</h2>
-        <p style={{ marginTop: 6 }}>
-          {performance.published} publicadas · {performance.answers} respostas
-          {performance.correctPct !== null && ` · ${performance.correctPct}% de acerto`}
-        </p>
-        {performance.hardest.length > 0 ? (
+      <section className="card" style={{ display: "grid", gap: 8 }}>
+        <h2 style={{ fontSize: 18 }}>Revisar</h2>
+        {queue.length ? (
           <>
-            <h3 style={{ fontSize: 15, marginTop: 8 }}>Onde mais se erra</h3>
-            <ul style={{ listStyle: "disc", paddingLeft: 18 }}>
-              {performance.hardest.map((row) => (
-                <li key={row.slug}>
-                  {row.theme}: {row.correctPct}% de acerto em {row.n} respostas
+            <ul style={{ display: "grid", gap: 6 }}>
+              {queue.slice(0, 6).map((entry) => (
+                <li key={entry.id}>
+                  <span className="pill">{entry.reason}</span> <Link href={reviewHref(entry)}>{entry.label}…</Link>
                 </li>
               ))}
             </ul>
+            <div>
+              <Link href={reviewHref(queue[0])} className="btn btn-primary btn-sm">
+                Começar a revisar ({queue.length})
+              </Link>
+            </div>
           </>
         ) : (
-          <p className="dim">Sem respostas ainda.</p>
+          <p className="dim">Fila vazia.</p>
+        )}
+        {(approved.count ?? 0) > 0 && (
+          <p className="muted">
+            {approved.count} geradas aprovadas e ainda não publicadas, em <Link href="/admin/fabrica/producao">Produção</Link>.
+          </p>
         )}
       </section>
     </div>

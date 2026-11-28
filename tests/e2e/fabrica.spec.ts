@@ -1,6 +1,6 @@
 // Painel da fábrica no navegador: lote simulado, produção pelo worker, revisão dos quatro blocos,
 // publicação e exportação. Roda no Supabase local e apaga o que cria.
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { db, signUp } from "./support";
 
@@ -66,7 +66,7 @@ test("editor cria o lote, revisa os quatro blocos, publica e exporta", async ({ 
   const record = JSON.parse((await exported.text()).trim());
   expect(Object.keys(record.blocks)).toEqual(["topic_review", "gold_tip", "how_to_think", "quick_summary"]);
 
-  await page.goto("/admin/fabrica");
+  await page.goto("/admin/fabrica/producao");
   await expect(page.getByRole("link", { name })).toBeVisible();
   await expect(page.getByText("1 publicadas").first()).toBeVisible();
 });
@@ -90,5 +90,110 @@ test("editor cola uma questão, confere e grava no banco de referência", async 
   } finally {
     await db.from("factory_bank").delete().eq("stem", stem);
     await db.from("factory_imports").delete().like("filename", `Colagem: %${marker.slice(0, 8)}%`);
+  }
+});
+
+test("revisão por teclado: edita, aprova e publica a questão gerada", async ({ page }) => {
+  execSync("npm run -s fabrica -- semear", { stdio: "ignore" });
+  const user = await signUp(page);
+  await db.from("profiles").update({ role: "admin" }).eq("id", user.id);
+  const { data: previous } = await db.from("factory_batches").select("id").eq("name", `${name} teclado`);
+  expect(previous).toHaveLength(0);
+
+  await page.goto("/admin/fabrica/novo");
+  await page.getByLabel("Nome do lote").fill(`${name} teclado`);
+  await page.getByRole("checkbox", { name: /Clínica Médica/ }).check();
+  await page.getByLabel("Quantidade").fill("1");
+  await page.getByLabel("Onde gerar").selectOption("simulado");
+  await page.getByRole("button", { name: "Criar lote" }).click();
+  await expect(page.getByRole("status")).toContainText("Lote na fila");
+  const id = page.url().match(/lote\/([0-9a-f-]{36})/)![1];
+  try {
+    execSync(`npm run -s fabrica -- worker --lote=${id}`, { stdio: "ignore", timeout: 60_000 });
+    // Só neste teste: o lote passa por local, para exercitar a publicação.
+    await db.from("factory_batches").update({ provider: "ollama" }).eq("id", id);
+    const { data: item } = await db.from("factory_items").select("id").eq("batch_id", id).single();
+
+    await page.goto(`/admin/fabrica/revisao?t=item&id=${item!.id}`);
+    await expect(page.getByRole("navigation", { name: "Fábrica" }).getByRole("link", { name: /Revisão/ })).toHaveAttribute("aria-current", "page");
+    await page.locator("body").press("e");
+    await expect(page.getByLabel("Enunciado")).toBeVisible();
+    await page.getByLabel("Macete").fill("Macete reescrito por mim durante o teste de revisão.");
+    await page.getByRole("button", { name: "Gravar alterações" }).click();
+    await expect(page.getByRole("status").first()).toContainText("Versão 2 gravada");
+
+    await page.locator("body").press("r");
+    await expect(page.getByRole("alert").filter({ hasText: "motivo" })).toBeVisible();
+    await page.getByRole("heading", { level: 1 }).click();
+    const alerts = page.getByLabel("Li os alertas da auditoria");
+    if (await alerts.isVisible()) await alerts.check();
+    await page.getByRole("heading", { level: 1 }).click();
+    await page.locator("body").press("Shift+A");
+    await expect.poll(async () => (await db.from("factory_items").select("status").eq("id", item!.id).single()).data!.status).toBe("publicado");
+  } finally {
+    const { data } = await db.from("factory_items").select("published_question_id").eq("batch_id", id);
+    const published = (data ?? []).map((i) => i.published_question_id).filter(Boolean);
+    if (published.length) await db.from("questions").delete().in("id", published);
+    await db.from("factory_calls").delete().eq("batch_id", id);
+    await db.from("factory_batches").delete().eq("id", id);
+  }
+});
+
+test("banco, início e custos abrem sem rolagem lateral no celular", async ({ page }) => {
+  const user = await signUp(page);
+  await db.from("profiles").update({ role: "admin" }).eq("id", user.id);
+  for (const path of ["", "/entrada", "/revisao", "/banco?origem=tudo", "/producao", "/bancas", "/custos"]) {
+    await page.goto(`/admin/fabrica${path}`);
+    await expect(page.getByRole("navigation", { name: "Fábrica" })).toBeVisible();
+    await expect(page.getByText("Application error")).toHaveCount(0);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, `rolagem lateral em ${path || "início"}`).toBeLessThanOrEqual(1);
+  }
+});
+
+test("envia um PDF de duas colunas, o worker lê e as questões chegam para conferência", async ({ page }, info) => {
+  const user = await signUp(page);
+  await db.from("profiles").update({ role: "editor" }).eq("id", user.id);
+  const file = info.outputPath("prova-e2e.pdf");
+  // Duas colunas, gabarito separado: o texto é artificial, só para o leitor.
+  const script = `
+import sys, pymupdf
+doc = pymupdf.open()
+page = doc.new_page()
+for column, numbers in ((40, (1, 2)), (320, (3, 4))):
+    y = 60
+    for n in numbers:
+        lines = [f"{n}. Paciente do caso de teste {n} procura a unidade com febre.", "Qual e a conduta?", "A) Opcao um.", "B) Opcao dois.", "C) Opcao tres.", "D) Opcao quatro."]
+        text = chr(10).join(lines)
+        page.insert_textbox(pymupdf.Rect(column, y, column + 240, y + 150), text, fontsize=10)
+        y += 170
+doc.save(sys.argv[1])
+`;
+  execFileSync("python", ["-c", script, file]);
+  let importId = "";
+  try {
+    await page.goto("/admin/fabrica/entrada");
+    await page.locator('input[name="pdf"]').setInputFiles(file);
+    await page.locator("form").filter({ has: page.locator('input[name="pdf"]') }).getByLabel("Gabarito").fill("1 A 2 B 3 C 4 ANULADA");
+    await page.getByRole("button", { name: "Enviar PDF" }).click();
+    await page.waitForURL(/entrada\/[0-9a-f-]{36}/);
+    importId = page.url().match(/entrada\/([0-9a-f-]{36})/)![1];
+    execSync("npm run -s fabrica -- worker --uma-vez", { stdio: "ignore", timeout: 90_000 });
+    await page.reload();
+    await expect(page.getByText("4 questões lidas")).toBeVisible();
+    const { data } = await db.from("factory_imports").select("parsed").eq("id", importId).single();
+    expect(data!.parsed.map((q: { correct_index: number | null; annulled: boolean }) => [q.correct_index, q.annulled])).toEqual([
+      [0, false],
+      [1, false],
+      [2, false],
+      [null, true],
+    ]);
+  } finally {
+    if (importId) {
+      const { data } = await db.from("factory_imports").select("storage_path").eq("id", importId).single();
+      if (data?.storage_path) await db.storage.from("fabrica-originais").remove([data.storage_path]);
+      await db.from("factory_jobs").delete().eq("target_id", importId);
+      await db.from("factory_imports").delete().eq("id", importId);
+    }
   }
 });
