@@ -146,9 +146,31 @@ export async function sourcesById(db: Db): Promise<Source[]> {
 
 // ---------- Ingestão ----------
 
+/** De onde veio a questão de referência. "acervo" é o conteúdo do próprio projeto. */
+export type SourceKind = "prova" | "colada" | "apostila" | "acervo";
+
+export type ExamInput = { boardId: string; year: number | null; institution?: string; edition?: string; booklet?: string; notes?: string };
+
+/** Um caderno por banca, ano, instituição, edição e caderno: reimportar cai no mesmo registro. */
+export async function findOrCreateExam(db: Db, input: ExamInput): Promise<string> {
+  const row = {
+    board_id: input.boardId,
+    year: input.year,
+    institution: input.institution?.trim() ?? "",
+    edition: input.edition?.trim() ?? "",
+    booklet: input.booklet?.trim() ?? "",
+  };
+  let query = db.from("factory_exams").select("id").eq("board_id", row.board_id).eq("institution", row.institution).eq("edition", row.edition).eq("booklet", row.booklet);
+  query = row.year === null ? query.is("year", null) : query.eq("year", row.year);
+  const found = await must<{ id: string }[]>(query.limit(1));
+  if (found.length) return found[0].id;
+  const created = await must<{ id: string }>(db.from("factory_exams").insert({ ...row, notes: input.notes ?? "" }).select("id").single());
+  return created.id;
+}
+
 export async function saveImport(
   db: Db,
-  input: { filename: string; format: IngestFormat; hash: string; original: string | null; originalPath: string | null; boardId: string | null; result: IngestResult },
+  input: { filename: string; format: IngestFormat; hash: string; original: string | null; originalPath: string | null; boardId: string | null; result: IngestResult; sourceKind?: SourceKind; examId?: string | null },
 ) {
   const { result } = input;
   const row = await must<{ id: string }>(
@@ -161,6 +183,7 @@ export async function saveImport(
         original: input.original,
         original_path: input.originalPath,
         board_id: input.boardId,
+        exam_id: input.examId ?? null,
         errors: result.errors.slice(0, 500),
       })
       .select("id")
@@ -170,6 +193,8 @@ export async function saveImport(
   // Deduplicação pelo enunciado normalizado: o que já está no banco não entra de novo.
   const records = result.questions.map((q) => ({
     import_id: row.id,
+    exam_id: input.examId ?? null,
+    source_kind: input.sourceKind ?? "prova",
     board_id: input.boardId,
     year: q.year,
     number: q.number,

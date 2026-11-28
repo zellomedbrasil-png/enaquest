@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runBatch } from "../../scripts/factory/pipeline";
 import { simulated, type Llm } from "../../scripts/factory/providers";
 import { seed } from "../../scripts/factory/seed";
+import * as jobs from "@/lib/factory/jobs";
 import * as store from "@/lib/factory/store";
 import { createUser, db } from "./helpers";
 
@@ -189,5 +190,48 @@ describe("a fábrica é invisível para o navegador", () => {
       expect(error, table).not.toBeNull();
     }
     expect((await user.client.rpc("factory_spend", { p_batch: null })).error).not.toBeNull();
+  });
+});
+
+describe("provas, fila de trabalhos e fechamento", () => {
+  const targets = [`teste-job-${Date.now()}-a`, `teste-job-${Date.now()}-b`];
+
+  afterAll(async () => {
+    await db().from("factory_calls").delete().not("job_id", "is", null).eq("stage", "teste");
+    await db().from("factory_jobs").delete().in("target_id", targets);
+    await db().from("factory_exams").delete().eq("institution", "teste-fabrica");
+  });
+
+  it("reimportar o mesmo caderno cai no mesmo registro", async () => {
+    const input = { boardId: "enare", year: 2022, institution: "teste-fabrica", booklet: "A" };
+    const first = await store.findOrCreateExam(db(), input);
+    expect(await store.findOrCreateExam(db(), input)).toBe(first);
+  });
+
+  it("não duplica trabalho em aberto e respeita a ordem das etapas", async () => {
+    expect(await jobs.enqueue(db(), "comentar", targets)).toBe(2);
+    expect(await jobs.enqueue(db(), "comentar", targets)).toBe(0);
+    expect(await jobs.enqueue(db(), "classificar", [targets[0]])).toBe(1);
+    const claimed = await jobs.claimJob(db());
+    expect(claimed!.kind).toBe("classificar");
+    expect(claimed!.status).toBe("rodando");
+    await jobs.finishJob(db(), claimed!.id, "concluido");
+  });
+
+  it("recusa chamada paga com teto zerado", async () => {
+    await store.saveSettings(db(), { ...original, daily_limit_usd: 0, monthly_limit_usd: 0 });
+    const { data: job } = await db().from("factory_jobs").select("id").eq("target_id", targets[1]).single();
+    const { data } = await db().rpc("factory_reserve_job", {
+      p_job: job!.id, p_stage: "teste", p_provider: "openrouter", p_model: "x/y", p_cache_key: "k", p_prompt: "p", p_estimate: 0.01,
+    });
+    expect((data as { ok: boolean }).ok).toBe(false);
+  });
+
+  it("sem login de servidor, as tabelas novas ficam fechadas", async () => {
+    const { client } = await createUser();
+    for (const table of ["factory_exams", "factory_jobs", "factory_worker"]) {
+      const { data, error } = await client.from(table).select("*").limit(1);
+      expect(error !== null || data!.length === 0).toBe(true);
+    }
   });
 });

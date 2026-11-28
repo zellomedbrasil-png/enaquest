@@ -44,7 +44,33 @@ export const DEFAULT_BOARDS: Board[] = [
       notes: "Perfil provisório: calibrar importando provas oficiais antes de confiar nas proporções.",
     }),
   },
+  // Residências: ponto de partida sem medida nenhuma. O formato e as proporções saem das provas importadas.
+  residency("enare", "ENARE (provas próprias, antes de usar o ENAMED)", 5),
+  residency("usp-sp", "USP (São Paulo)"),
+  residency("usp-rp", "USP Ribeirão Preto"),
+  residency("unifesp", "UNIFESP"),
+  residency("sus-sp", "SUS-SP"),
+  residency("unicamp", "UNICAMP"),
+  residency("hcpa", "HCPA (Porto Alegre)"),
+  residency("uerj", "UERJ"),
+  residency("scmsp", "Santa Casa de São Paulo"),
 ];
+
+function residency(id: string, name: string, options: 4 | 5 = 4): Board {
+  return {
+    id,
+    name,
+    options_count: options,
+    basis: "provisorio",
+    stats: null,
+    custom: false,
+    profile: profile({
+      style: ["Caso clínico objetivo, terminando em uma única pergunta.", "Alternativas de tamanho parecido, sem 'todas as anteriores'."],
+      area_shares: { clinica: 0.2, cirurgia: 0.2, go: 0.2, pediatria: 0.2, coletiva: 0.2 },
+      notes: "Perfil provisório, inclusive o número de alternativas: importe provas desta banca e recalcule.",
+    }),
+  };
+}
 
 export type StyleStats = {
   questions: number;

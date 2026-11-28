@@ -57,6 +57,7 @@ export async function seed(db: Db, log: (line: string) => void = console.log) {
       original: null,
       originalPath: file.replaceAll("\\", "/"),
       boardId: exam ? "enamed" : null,
+      sourceKind: "acervo",
       result: ingest(JSON.stringify(records), "json"),
     });
     log(`Banco de referência: ${file}: ${outcome.imported} novas, ${outcome.duplicates} repetidas, ${outcome.errors} erros.`);
