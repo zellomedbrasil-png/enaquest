@@ -8,7 +8,7 @@ import { z } from "zod";
 import { DEFAULT_BOARDS } from "@/lib/factory/boards";
 import * as store from "@/lib/factory/store";
 import { slugify } from "@/lib/factory/text";
-import { AREA_IDS, BoardProfileSchema, PROVIDERS, UnitSchema } from "@/lib/factory/types";
+import { AREA_IDS, BoardProfileSchema, DIFFICULTIES, PROVIDERS, UnitSchema } from "@/lib/factory/types";
 import { requireEditor } from "@/lib/server/session";
 import { admin } from "@/lib/supabase/admin";
 
@@ -161,6 +161,37 @@ export async function reviewUnitAction(form: FormData) {
   await run(`${BASE}/conhecimento`, async () => {
     await store.must(admin().from("factory_units").update({ reviewed: form.get("reviewed") === "sim" }).eq("id", id));
     return "Unidade atualizada.";
+  });
+}
+
+export async function recalibrateBoardAction(form: FormData) {
+  await requireEditor();
+  await run(`${BASE}/bancas`, async () => {
+    const { after, questions } = await store.recalibrateBoard(admin(), text(form, "id"));
+    return `${after.name}: perfil recalculado com ${questions} questões.`;
+  });
+}
+
+/** Formulário do perfil: porcentagens por área e dificuldade, tamanho do enunciado e regras de estilo. */
+export async function boardProfileAction(form: FormData) {
+  await requireEditor();
+  await run(`${BASE}/bancas`, async () => {
+    const db = admin();
+    const board = (await store.listBoards(db)).find((b) => b.id === text(form, "id"));
+    if (!board) throw new store.FactoryError("Banca não encontrada.");
+    const shares = (prefix: string, keys: readonly string[]) =>
+      Object.fromEntries(keys.map((k) => [k, Number(form.get(`${prefix}.${k}`) || 0) / 100]).filter(([, v]) => (v as number) > 0));
+    const lines = (name: string) => text(form, name).split("\n").map((l) => l.trim()).filter(Boolean);
+    const profile = BoardProfileSchema.parse({
+      style: lines("style"),
+      area_shares: shares("area", AREA_IDS),
+      difficulty_weights: shares("difficulty", DIFFICULTIES),
+      stem_words: { min: Number(text(form, "min")), max: Number(text(form, "max")) },
+      recurrent_topics: lines("topics"),
+      notes: text(form, "notes"),
+    });
+    await store.saveBoard(db, { ...board, options_count: Number(text(form, "options")) === 5 ? 5 : 4, profile });
+    return `${board.name}: perfil gravado.`;
   });
 }
 

@@ -2,7 +2,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { importLot } from "../../../scripts/content/import";
 import type { Source } from "../../../scripts/pipeline/schema";
-import { analyzeStyle } from "./boards";
+import { analyzeStyle, recalibrate, type CalibrationRow } from "./boards";
 import { guessArea, type CurriculumNode } from "./curriculum";
 import { overallStatus, similarityAudit, structureAudit, type Audit } from "./audit";
 import { toLot, type ExportableItem } from "./export";
@@ -353,6 +353,23 @@ export async function confirmImport(db: Db, importId: string, questions: DraftQu
   }
   if (source.board_id) await refreshBoardStats(db, source.board_id);
   return { ids: inserted.map((r) => r.id), imported: inserted.length, duplicates };
+}
+
+/** Recalcula o perfil da banca com o que há no banco. Anuladas contam: também mostram o que a banca cobra. */
+export async function recalibrateBoard(db: Db, boardId: string) {
+  const board = (await listBoards(db)).find((b) => b.id === boardId);
+  if (!board) throw new FactoryError("Banca não encontrada.");
+  const rows = await fetchAll<CalibrationRow>((a, b) =>
+    db.from("factory_bank").select("stem, options, area_id, difficulty, curriculum_id, class_status").eq("board_id", boardId).order("id").range(a, b),
+  );
+  if (!rows.length) throw new FactoryError("Ainda não há questões importadas desta banca.");
+  const nodes = await fetchAll<{ id: string; topic: string; subtopic: string | null }>((a, b) =>
+    db.from("factory_curriculum").select("id, topic, subtopic").order("id").range(a, b),
+  );
+  const names = new Map(nodes.map((n) => [n.id, n.subtopic ? `${n.topic}: ${n.subtopic}` : n.topic]));
+  const next = recalibrate(board, rows, names);
+  await saveBoard(db, next);
+  return { before: board, after: next, questions: rows.length };
 }
 
 export async function refreshBoardStats(db: Db, boardId: string) {

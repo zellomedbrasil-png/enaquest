@@ -48,11 +48,14 @@ export function planBatch(input: {
   const shares = available.map((id) => ({ id, exam_share: board.profile.area_shares[id] ?? 1 / available.length }));
   const perArea = quotas(shares, quantity);
 
+  const topics = new Set(board.profile.recurrent_topics);
+  const recurrent = (unit: PlannerUnit) => topics.has(unit.title);
+
   const plans: Omit<Plan, "difficulty" | "key_position">[] = [];
   for (const area of available) {
     const pool = seededShuffle(units.filter((u) => u.area_id === area), `${seed}:${area}`);
     for (let i = 0; i < (perArea[area] ?? 0); i++) {
-      const unit = [...pool].sort((a, b) => (usage[a.id] ?? 0) - (usage[b.id] ?? 0))[0];
+      const unit = [...pool].sort((a, b) => (usage[a.id] ?? 0) - (usage[b.id] ?? 0) || Number(recurrent(b)) - Number(recurrent(a)))[0];
       const used = usage[unit.id] ?? 0;
       usage[unit.id] = used + 1;
       const competencies: CompetencyId[] = unit.competencies.length ? unit.competencies : ["decisao"];

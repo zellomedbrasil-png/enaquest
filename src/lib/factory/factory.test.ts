@@ -4,7 +4,7 @@ import { loadReference } from "../../../scripts/factory/seed";
 import { thinkingSteps } from "../study/blocks";
 import { assembleQuestion, placeKey, type DraftOutput } from "./assemble";
 import { blockTexts, overallStatus, similarityAudit, structureAudit } from "./audit";
-import { analyzeStyle, DEFAULT_BOARDS } from "./boards";
+import { analyzeStyle, DEFAULT_BOARDS, recalibrate } from "./boards";
 import { guessArea, splitTheme } from "./curriculum";
 import { toJsonl, toLot, toRecord, type ExportableItem } from "./export";
 import { ingest, parseAnswerKey, parseCsv, parseExam } from "./ingest";
@@ -228,5 +228,28 @@ describe("exportação", () => {
     expect(record.blocks.how_to_think.steps).toHaveLength(3);
     expect(record.blocks.quick_summary.label).toBe("Resumo");
     expect(toJsonl([item()]).trim().split("\n")).toHaveLength(1);
+  });
+});
+
+describe("DNA da banca", () => {
+  const rows = Array.from({ length: 80 }, (_, i) => ({
+    stem: "Paciente atendido na unidade com queixa há dois dias, sem outros sintomas. Qual é a conduta?",
+    options: ["a", "b", "c", "d", "e"],
+    area_id: i < 60 ? ("cirurgia" as const) : ("clinica" as const),
+    difficulty: "dificil" as const,
+    curriculum_id: i < 60 ? "tema-a" : "tema-b",
+    class_status: "conferida",
+  }));
+
+  it("aproxima o perfil do que foi importado, sem zerar o ponto de partida", () => {
+    const next = recalibrate(board, rows, new Map([["tema-a", "Abdome agudo"]]));
+    expect(next.options_count).toBe(5);
+    expect(next.basis).toBe("medido");
+    expect(next.profile.area_shares.cirurgia!).toBeGreaterThan(0.55);
+    expect(next.profile.area_shares.pediatria!).toBeGreaterThan(0);
+    expect(next.profile.recurrent_topics[0]).toBe("Abdome agudo");
+  });
+  it("com poucas questões conferidas continua provisório", () => {
+    expect(recalibrate(board, rows.slice(0, 10)).basis).toBe("provisorio");
   });
 });

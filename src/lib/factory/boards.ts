@@ -1,5 +1,5 @@
 // DNA das bancas: perfis de partida e medidas locais (sem IA) sobre as questões importadas.
-import { AREA_IDS, type AreaId, type Board, type BoardProfile } from "./types";
+import { AREA_IDS, DIFFICULTIES, type AreaId, type Board, type BoardProfile, type Difficulty } from "./types";
 import { normalize } from "./text";
 
 const SHARES_2026: Record<AreaId, number> = { clinica: 0.18, pediatria: 0.16, go: 0.15, cirurgia: 0.14, mental: 0.14, coletiva: 0.12, mfc: 0.11 };
@@ -125,4 +125,57 @@ export function analyzeStyle(items: { stem: string; area_id?: AreaId | null }[])
   stats.stem_words_avg = items.length ? Math.round(words / items.length) : 0;
   stats.recurrent_terms = [...terms].sort((a, b) => b[1] - a[1]).slice(0, 10);
   return stats;
+}
+
+export type CalibrationRow = {
+  stem: string;
+  options: string[];
+  area_id: AreaId | null;
+  difficulty: Difficulty | null;
+  curriculum_id: string | null;
+  class_status: string;
+};
+
+/** Quantas questões conferidas por você fazem o perfil deixar de ser palpite. */
+export const MEASURED_AT = 60;
+/** Peso do perfil de partida: com poucas questões, ele ainda pesa. */
+const PRIOR = 20;
+
+/** Recalcula o DNA de uma banca a partir das questões importadas dela. */
+export function recalibrate(board: Board, rows: CalibrationRow[], topicNames: Map<string, string> = new Map()): Board {
+  if (!rows.length) return board;
+  const blend = <K extends string>(keys: readonly K[], prior: Partial<Record<K, number>>, values: (K | null)[]) => {
+    const known = values.filter((v): v is K => v !== null);
+    const priorSum = keys.reduce((s, k) => s + (prior[k] ?? 0), 0) || 1;
+    return Object.fromEntries(
+      keys
+        .map((k) => [k, Math.round(((known.filter((v) => v === k).length + PRIOR * ((prior[k] ?? 0) / priorSum)) / (known.length + PRIOR)) * 1000) / 1000] as const)
+        .filter(([, share]) => share > 0),
+    ) as Partial<Record<K, number>>;
+  };
+
+  const lengths = rows.map((r) => r.stem.split(/\s+/).length).sort((a, b) => a - b);
+  const percentile = (p: number) => lengths[Math.min(lengths.length - 1, Math.floor(p * lengths.length))];
+  const topics = new Map<string, number>();
+  for (const row of rows) if (row.curriculum_id) topics.set(row.curriculum_id, (topics.get(row.curriculum_id) ?? 0) + 1);
+  const five = rows.filter((r) => r.options.length === 5).length;
+  const confirmed = rows.filter((r) => r.class_status === "conferida").length;
+
+  return {
+    ...board,
+    options_count: five > rows.length / 2 ? 5 : 4,
+    basis: confirmed >= MEASURED_AT ? "medido" : "provisorio",
+    stats: analyzeStyle(rows),
+    profile: {
+      ...board.profile,
+      area_shares: blend(AREA_IDS, board.profile.area_shares, rows.map((r) => r.area_id)),
+      difficulty_weights: blend(DIFFICULTIES, board.profile.difficulty_weights, rows.map((r) => r.difficulty)),
+      stem_words: { min: Math.max(20, percentile(0.1)), max: Math.max(percentile(0.1) + 20, percentile(0.9)) },
+      recurrent_topics: [...topics]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 15)
+        .map(([id]) => topicNames.get(id) ?? id),
+      notes: `Calculado de ${rows.length} questões importadas (${confirmed} com classificação conferida).`,
+    },
+  };
 }
