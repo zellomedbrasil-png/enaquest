@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { admin } from "@/lib/supabase/admin";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { AppError, enforceRateLimit } from "./session";
 import { getPublicQuestions, PLAYABLE_LICENSES, type PublicQuestion } from "./questions";
 import { pickBalanced } from "./selection";
@@ -24,12 +25,12 @@ function playable(query: any) {
 export async function startLevelTest(): Promise<{ id: string; questions: PublicQuestion[] }> {
   await enforceRateLimit(`nivel:inicio:${await visitorKey()}`, 6, 3600);
   const db = admin();
-  const [{ data: pool }, { data: areas }] = await Promise.all([
+  const [pool, { data: areas }] = await Promise.all([
     // O teste de nível é calibrado para o ENAMED: sem as provas de residência.
-    playable(db.from("questions").select("id, area_id")).neq("track_id", "residencia"),
+    fetchAll<{ id: string; area_id: string }>((from, to) => playable(db.from("questions").select("id, area_id")).neq("track_id", "residencia").order("id").range(from, to)),
     db.from("matrix_areas").select("id, exam_share"),
   ]);
-  if (!pool?.length) throw new AppError("not_found", "O teste está indisponível no momento.");
+  if (!pool.length) throw new AppError("not_found", "O teste está indisponível no momento.");
   const id = randomUUID();
   const ids = pickBalanced(pool, areas ?? [], id, LEVEL_TEST_SIZE);
   return { id, questions: await getPublicQuestions(ids) };

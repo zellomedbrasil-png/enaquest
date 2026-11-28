@@ -1,5 +1,6 @@
 import "server-only";
 import { admin } from "@/lib/supabase/admin";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { PLAYABLE_LICENSES } from "./questions";
 
 export type IncidenceArea = {
@@ -22,18 +23,21 @@ export type Incidence = {
 /** Incidência por área e tema nas provas oficiais publicadas. Só usa dados de classificação, nunca o enunciado. */
 export async function getIncidence(): Promise<Incidence> {
   const db = admin();
-  const [{ data: questions }, { data: areas }, { data: exams }] = await Promise.all([
-    db
-      .from("questions")
-      .select("area_id, theme, scenario, official_exam_id")
-      .eq("status", "published")
-      .in("license", PLAYABLE_LICENSES)
-      .eq("annulled", false)
-      .not("official_exam_id", "is", null),
+  const [rows, { data: areas }, { data: exams }] = await Promise.all([
+    fetchAll<{ area_id: string; theme: string; scenario: string; official_exam_id: string }>((from, to) =>
+      db
+        .from("questions")
+        .select("area_id, theme, scenario, official_exam_id")
+        .eq("status", "published")
+        .in("license", PLAYABLE_LICENSES)
+        .eq("annulled", false)
+        .not("official_exam_id", "is", null)
+        .order("id")
+        .range(from, to),
+    ),
     db.from("matrix_areas").select("id, name, color, exam_share").order("sort_order"),
     db.from("official_exams").select("id, name, booklet, year"),
   ]);
-  const rows = (questions ?? []) as { area_id: string; theme: string; scenario: string; official_exam_id: string }[];
   const total = rows.length;
   const perExam = new Map<string, number>();
   for (const r of rows) perExam.set(r.official_exam_id, (perExam.get(r.official_exam_id) ?? 0) + 1);

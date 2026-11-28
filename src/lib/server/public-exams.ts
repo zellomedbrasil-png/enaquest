@@ -1,5 +1,6 @@
 import "server-only";
 import { admin } from "@/lib/supabase/admin";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { getPublicQuestions, PLAYABLE_LICENSES, type PublicQuestion } from "./questions";
 
 export type PublicExam = {
@@ -24,12 +25,14 @@ function open(query: any) {
 /** Provas oficiais com questões disponíveis, da mais recente para a mais antiga. */
 export async function listPublicExams(): Promise<PublicExam[]> {
   const db = admin();
-  const [{ data: exams }, { data: questions }] = await Promise.all([
+  const [{ data: exams }, questions] = await Promise.all([
     db.from("official_exams").select("id, name, board, year, booklet, key_status").order("year", { ascending: false }),
-    open(db.from("questions").select("official_exam_id, annulled").not("official_exam_id", "is", null)),
+    fetchAll<{ official_exam_id: string; annulled: boolean }>((from, to) =>
+      open(db.from("questions").select("official_exam_id, annulled").not("official_exam_id", "is", null)).order("id").range(from, to),
+    ),
   ]);
   const count = new Map<string, { valid: number; annulled: number }>();
-  for (const q of (questions ?? []) as { official_exam_id: string; annulled: boolean }[]) {
+  for (const q of questions) {
     const c = count.get(q.official_exam_id) ?? { valid: 0, annulled: 0 };
     if (q.annulled) c.annulled += 1;
     else c.valid += 1;

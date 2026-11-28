@@ -1,5 +1,6 @@
 // Acesso ao banco da fábrica. Recebe o cliente (service role), para servir o painel e os comandos.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchAll } from "../supabase/fetch-all";
 import { importLot } from "../../../scripts/content/import";
 import type { Source } from "../../../scripts/pipeline/schema";
 import { analyzeStyle, recalibrate, type CalibrationRow } from "./boards";
@@ -32,15 +33,7 @@ export async function must<T = unknown>(query: PromiseLike<Result>): Promise<T> 
   return data as T;
 }
 
-/** O PostgREST corta em 1000 linhas: busca em páginas. */
-export async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<Result>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += 1000) {
-    const rows = (await must<T[]>(page(from, from + 999))) ?? [];
-    out.push(...rows);
-    if (rows.length < 1000) return out;
-  }
-}
+export { fetchAll };
 
 export type Batch = {
   id: string;

@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { admin } from "@/lib/supabase/admin";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { AppError, enforceRateLimit, isPremium } from "./session";
 import { getPublicQuestions, PLAYABLE_LICENSES, type PublicQuestion } from "./questions";
 
@@ -37,25 +38,34 @@ async function playableIds(examId: string): Promise<string[]> {
 async function lastAnswers(userId: string, ids: string[]): Promise<Map<string, boolean>> {
   const last = new Map<string, boolean>();
   if (!ids.length) return last;
-  const { data } = await admin()
-    .from("answers")
-    .select("question_id, is_correct, created_at")
-    .eq("user_id", userId)
-    .in("question_id", ids)
-    .order("created_at");
-  for (const row of data ?? []) last.set(row.question_id, row.is_correct);
+  // Em lotes: com o acervo grande, a lista de ids não cabe na URL.
+  for (let i = 0; i < ids.length; i += 200) {
+    const rows = await fetchAll<{ question_id: string; is_correct: boolean }>((from, to) =>
+      admin()
+        .from("answers")
+        .select("question_id, is_correct, created_at")
+        .eq("user_id", userId)
+        .in("question_id", ids.slice(i, i + 200))
+        .order("created_at")
+        .order("id")
+        .range(from, to),
+    );
+    for (const row of rows) last.set(row.question_id, row.is_correct);
+  }
   return last;
 }
 
 /** Provas com pelo menos uma questão disponível, da mais recente para a mais antiga. */
 export async function listOfficialExams(userId: string): Promise<OfficialExamSummary[]> {
   const db = admin();
-  const [{ data: exams }, { data: questions }] = await Promise.all([
+  const [{ data: exams }, questions] = await Promise.all([
     db.from("official_exams").select("id, name, board, year, booklet, key_status").order("year", { ascending: false }).order("id"),
-    playable(db.from("questions").select("id, official_exam_id").not("official_exam_id", "is", null)),
+    fetchAll<{ id: string; official_exam_id: string }>((from, to) =>
+      playable(db.from("questions").select("id, official_exam_id").not("official_exam_id", "is", null)).order("id").range(from, to),
+    ),
   ]);
   const byExam = new Map<string, string[]>();
-  for (const q of (questions ?? []) as { id: string; official_exam_id: string }[]) {
+  for (const q of questions) {
     byExam.set(q.official_exam_id, [...(byExam.get(q.official_exam_id) ?? []), q.id]);
   }
   const last = await lastAnswers(userId, [...byExam.values()].flat());
