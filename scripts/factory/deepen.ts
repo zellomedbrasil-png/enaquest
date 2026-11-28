@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { draftsFromText } from "../../src/lib/factory/drafts";
 import { claimJob, finishJob, heartbeat, type Job, type JobKind, type JobStatus } from "../../src/lib/factory/jobs";
 import { getImport, must, type Db } from "../../src/lib/factory/store";
+import type { Llm } from "./providers";
+import { classify, comment, derive, modelsFor, unit } from "./study";
 
 export type JobOutcome = { status: JobStatus; note?: string; result?: Record<string, unknown> };
 export type Handler = (db: Db, job: Job) => Promise<JobOutcome>;
@@ -50,23 +52,30 @@ const extractPdf: Handler = async (db, job) => {
   return { status: "concluido", result: { questions: drafts.length, errors: errors.length } };
 };
 
-export const HANDLERS: Partial<Record<JobKind, Handler>> = { extrair_pdf: extractPdf };
+export type Override = { draft: Llm; check: Llm | null };
+
+export const handlersFor = (override?: Override): Record<JobKind, Handler> => ({
+  extrair_pdf: extractPdf,
+  classificar: async (db, job) => classify(db, job, await modelsFor(db, job, override)),
+  comentar: async (db, job) => comment(db, job, await modelsFor(db, job, override)),
+  unidade: (db, job) => unit(db, job),
+  derivar: async (db, job) => derive(db, job, await modelsFor(db, job, override)),
+});
 
 /** Processa a fila até esvaziar (ou até `max`). */
-export async function runJobs(db: Db, options: { max?: number; log?: (line: string) => void; handlers?: Partial<Record<JobKind, Handler>> } = {}) {
+export async function runJobs(db: Db, options: { max?: number; log?: (line: string) => void; models?: Override; targets?: string[] } = {}) {
   const log = options.log ?? console.log;
-  const handlers = options.handlers ?? HANDLERS;
+  const handlers = handlersFor(options.models);
   let done = 0;
   while (done < (options.max ?? Infinity)) {
-    const job = await claimJob(db);
+    const job = await claimJob(db, options.targets);
     if (!job) break;
     done += 1;
     await heartbeat(db, `${job.kind} ${job.target_id}`);
     const started = Date.now();
     let outcome: JobOutcome;
     try {
-      const handler = handlers[job.kind];
-      outcome = handler ? await handler(db, job) : { status: "erro", note: `Tipo de trabalho sem executor: ${job.kind}.` };
+      outcome = await handlers[job.kind](db, job);
     } catch (error) {
       const message = String((error as Error).message ?? error);
       // Provedor fora do ar: devolve à fila e para, em vez de queimar tudo.

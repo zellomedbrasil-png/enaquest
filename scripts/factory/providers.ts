@@ -5,7 +5,7 @@ import { sha256 } from "../../src/lib/factory/text";
 import type { Provider } from "../../src/lib/factory/types";
 
 export type LlmRequest = {
-  stage: "rascunho" | "resolucao_cega";
+  stage: "rascunho" | "resolucao_cega" | "classificacao" | "comentario" | "estudo" | "revisao";
   model: string;
   system: string;
   prompt: string;
@@ -35,7 +35,7 @@ export const ollama: Llm = async (request) => {
         stream: true,
         think: false,
         format: z.toJSONSchema(request.schema),
-        options: { temperature: request.temperature, num_ctx: 8192, num_predict: request.maxTokens },
+        options: { temperature: request.temperature, num_ctx: 12288, num_predict: request.maxTokens },
         messages: [
           { role: "system", content: request.system },
           { role: "user", content: request.prompt },
@@ -126,6 +126,36 @@ function filler(seed: string, count: number): string {
 
 export const simulated: Llm = async (request) => {
   const seed = sha256(request.prompt).slice(0, 12);
+  const answer = (value: unknown) => ({ text: JSON.stringify(value), inputTokens: 100, outputTokens: 80, costUsd: 0 });
+  if (request.stage === "classificacao") {
+    const found = request.prompt.match(/^- ([a-z0-9-]+) \| ([a-z]+) \|/m);
+    return answer({ area_id: found?.[2] ?? "clinica", curriculum_id: found?.[1] ?? "nenhum", subtopic: null, competency_id: "decisao", difficulty: "medio", confidence: 0.9 });
+  }
+  if (request.stage === "comentario") {
+    const total = request.prompt.split("\n").filter((l) => /^[A-E]\. /.test(l)).length;
+    const key = "ABCDE".indexOf(request.prompt.match(/^Gabarito oficial: ([A-E])/m)?.[1] ?? "A");
+    const source = request.prompt.match(/^\* ([a-z0-9-]+):/m)?.[1];
+    return answer({
+      quick: `Resposta simulada ${filler(`${seed}:q`, 8)}.`,
+      key_why: `Motivo simulado do gabarito ${filler(`${seed}:k`, 14)}.`,
+      steps: [1, 2, 3].map((n) => `Passo simulado ${n}: ${filler(`${seed}:p${n}`, 8)}.`),
+      distractors: Array.from({ length: total }, (_, i) => i)
+        .filter((i) => i !== key)
+        .map((index) => ({ index, why: `Erro simulado ${filler(`${seed}:d${index}`, 6)}.` })),
+      tip: `Macete simulado para teste ${filler(`${seed}:t`, 6)}.`,
+      pearl: `Armadilha simulada para teste ${filler(`${seed}:a`, 6)}.`,
+      competency_note: `Avalia o fluxo simulado ${filler(`${seed}:c`, 4)}.`,
+      claims: source ? [{ claim: `Fato simulado ${filler(`${seed}:f`, 5)}.`, source_id: source, locator: "simulado" }] : [],
+      key_concern: null,
+    });
+  }
+  if (request.stage === "estudo") {
+    return answer({
+      theory: { title: "Tema simulado", intro: `Abertura simulada ${filler(`${seed}:i`, 12)}.`, sections: [{ heading: "Seção simulada", body: filler(`${seed}:b`, 20) }] },
+      summary: { title: "Resumo simulado", points: [1, 2, 3, 4].map((n) => ({ label: `Ponto ${n}`, text: filler(`${seed}:r${n}`, 8) })) },
+    });
+  }
+  if (request.stage === "revisao") return answer({ errors: [], dangerous_content: null });
   if (request.stage === "resolucao_cega") {
     const lines = request.prompt.split("\n").filter((l) => /^[A-E]\. /.test(l));
     const index = lines.findIndex((l) => l.includes("conduta simulada correta"));

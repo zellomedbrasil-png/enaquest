@@ -7,10 +7,10 @@
 //   npm run fabrica -- importar prova.pdf --banca=enamed [--gabarito=gabarito.txt]
 //   npm run fabrica -- exportar --lote=<id> [--formato=jsonl|lote] [--status=rascunho,aprovado] --saida=arquivo
 import { execSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
-import { config } from "dotenv";
+import { config, parse } from "dotenv";
 import { toJsonl, toLot } from "../../src/lib/factory/export";
 import { formatOf, ingest, parseAnswerKey } from "../../src/lib/factory/ingest";
 import { batchSummaries, createBatch, exportItems, getSpend, retryFailed, saveImport, setBatchStatus, type Db } from "../../src/lib/factory/store";
@@ -84,6 +84,11 @@ async function main() {
   }
 
   if (command === "worker") {
+    // A chave da conferência paga pode estar no .env.local. Só ela é lida; o gasto continua preso aos tetos.
+    if (!process.env.OPENROUTER_API_KEY && existsSync(".env.local")) {
+      const key = parse(readFileSync(".env.local")).OPENROUTER_API_KEY;
+      if (key) process.env.OPENROUTER_API_KEY = key;
+    }
     const max = option("max") ? Number(option("max")) : undefined;
     // Fica ligado esperando trabalho; com --uma-vez (ou um lote) processa o que há e sai.
     const once = flag("uma-vez") || Boolean(batchId);

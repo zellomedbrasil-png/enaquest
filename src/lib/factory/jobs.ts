@@ -29,8 +29,8 @@ export async function enqueue(db: Db, kind: JobKind, targetIds: string[], payloa
   return rows.length;
 }
 
-export async function claimJob(db: Db): Promise<Job | null> {
-  const rows = await must<Job[]>(db.rpc("factory_claim_job"));
+export async function claimJob(db: Db, targets?: string[]): Promise<Job | null> {
+  const rows = await must<Job[]>(db.rpc("factory_claim_job", { p_targets: targets ?? null }));
   return rows[0] ?? null;
 }
 
@@ -50,10 +50,10 @@ export async function finishJob(db: Db, id: string, status: JobStatus, extra: { 
 }
 
 /** Recoloca na fila o que falhou ou esperava a conferência paga. */
-export async function retryJobs(db: Db, from: "erro" | "aguardando_conferencia") {
-  const rows = await must<{ id: string }[]>(
-    db.from("factory_jobs").update({ status: "pendente", error: null, attempts: 0, finished_at: null }).eq("status", from).select("id"),
-  );
+export async function retryJobs(db: Db, from: "erro" | "aguardando_conferencia", targets?: string[]) {
+  let query = db.from("factory_jobs").update({ status: "pendente", error: null, attempts: 0, finished_at: null }).eq("status", from);
+  if (targets) query = query.in("target_id", targets);
+  const rows = await must<{ id: string }[]>(query.select("id"));
   return rows.length;
 }
 

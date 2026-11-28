@@ -24,30 +24,33 @@ import {
   type Item,
 } from "../../src/lib/factory/store";
 import { sha256 } from "../../src/lib/factory/text";
-import type { Board, FactoryQuestion, KnowledgeUnit } from "../../src/lib/factory/types";
+import type { Board, FactoryQuestion, KnowledgeUnit, Provider } from "../../src/lib/factory/types";
 import { PROVIDER_FUNCTIONS, ProviderDownError, type Llm, type LlmRequest } from "./providers";
 
 export class BudgetError extends Error {}
 
 const ATTEMPTS = 3;
 
-type Context = { db: Db; batch: Batch; llm: Llm; board: Board; sources: Source[] };
+type Context = { db: Db; batch: Batch; llm: Llm; auditorLlm?: Llm; board: Board; sources: Source[] };
+
+/** Quem paga e com qual provedor: um lote (geração) ou um trabalho da fila (aprofundamento). */
+export type CallContext = { db: Db; llm: Llm; provider: Provider; batchId?: string; jobId?: string };
 
 /** Chamada registrada: cache primeiro; depois reserva do custo; depois o modelo. */
-export async function callModel<T>(
-  ctx: Pick<Context, "db" | "batch" | "llm">,
-  itemId: string,
+export async function runCall<T>(
+  ctx: CallContext,
+  itemId: string | null,
   request: LlmRequest,
   schema: z.ZodType<T>,
 ): Promise<{ value: T } | { value: null; reason: string }> {
-  const { db, batch } = ctx;
-  const cacheKey = sha256([batch.provider, request.model, request.stage, request.system, request.prompt].join("\n"));
+  const { db, provider } = ctx;
+  const cacheKey = sha256([provider, request.model, request.stage, request.system, request.prompt].join("\n"));
   const parse = (text: string) => schema.parse(extractJson(text));
 
   const cached = await must<{ response: string }[]>(db.from("factory_calls").select("response").eq("cache_key", cacheKey).eq("status", "ok").limit(1));
   if (cached.length) return { value: parse(cached[0].response) };
 
-  const paid = batch.provider === "openrouter";
+  const paid = provider === "openrouter";
   let estimate = 0;
   if (paid) {
     const settings = await getSettings(db);
@@ -55,17 +58,18 @@ export async function callModel<T>(
     estimate =
       (((request.system.length + request.prompt.length) / 3) * settings.price_input_usd + request.maxTokens * settings.price_output_usd) / 1_000_000;
   }
+  const common = {
+    p_stage: request.stage,
+    p_provider: provider,
+    p_model: request.model,
+    p_cache_key: cacheKey,
+    p_prompt: `${request.system}\n---\n${request.prompt}`,
+    p_estimate: estimate,
+  };
   const reservation = await must<{ ok: boolean; call_id?: number; reason?: string }>(
-    db.rpc("factory_reserve", {
-      p_batch: batch.id,
-      p_item: itemId,
-      p_stage: request.stage,
-      p_provider: batch.provider,
-      p_model: request.model,
-      p_cache_key: cacheKey,
-      p_prompt: `${request.system}\n---\n${request.prompt}`,
-      p_estimate: estimate,
-    }),
+    ctx.jobId
+      ? db.rpc("factory_reserve_job", { p_job: ctx.jobId, ...common })
+      : db.rpc("factory_reserve", { p_batch: ctx.batchId, p_item: itemId, ...common }),
   );
   if (!reservation.ok) throw new BudgetError(reservation.reason ?? "Orçamento recusado.");
   const callId = reservation.call_id!;
@@ -104,8 +108,16 @@ export async function callModel<T>(
   }
 }
 
+/** Chamada de um lote. A conferência pode usar outro provedor (auditor_provider). */
+export function callModel<T>(ctx: Pick<Context, "db" | "batch" | "llm" | "auditorLlm">, itemId: string, request: LlmRequest, schema: z.ZodType<T>) {
+  const audit = request.stage === "resolucao_cega";
+  const provider = (audit && ctx.batch.auditor_provider) || ctx.batch.provider;
+  const llm = audit && ctx.batch.auditor_provider && ctx.auditorLlm ? ctx.auditorLlm : ctx.llm;
+  return runCall({ db: ctx.db, llm, provider, batchId: ctx.batch.id }, itemId, request, schema);
+}
+
 /** Segunda análise independente: resolve sem ver gabarito nem comentário. */
-export async function blindAudit(ctx: Pick<Context, "db" | "batch" | "llm">, itemId: string, question: FactoryQuestion): Promise<Audit> {
+export async function blindAudit(ctx: Pick<Context, "db" | "batch" | "llm" | "auditorLlm">, itemId: string, question: FactoryQuestion): Promise<Audit> {
   const letters = "ABCDE";
   const options = question.options.map((o, i) => `${letters[i]}. ${o}`).join("\n");
   const model = ctx.batch.auditor_model;
@@ -124,7 +136,7 @@ export async function blindAudit(ctx: Pick<Context, "db" | "batch" | "llm">, ite
     },
     BlindAnswerSchema,
   );
-  const independent = model !== ctx.batch.author_model;
+  const independent = model !== ctx.batch.author_model || (ctx.batch.auditor_provider ?? ctx.batch.provider) !== ctx.batch.provider;
   if (!answer.value) return { kind: "resolucao_cega", result: "alerta", details: { reason: answer.reason, independent }, model };
 
   const blind = answer.value;
@@ -248,7 +260,14 @@ export async function runBatch(
 
   const board = (await listBoards(db)).find((b) => b.id === batch!.board_id);
   if (!board) throw new FactoryError("Banca do lote não encontrada.");
-  const ctx: Context = { db, batch, board, sources: await sourcesById(db), llm: options.llm ?? PROVIDER_FUNCTIONS[batch.provider] };
+  const ctx: Context = {
+    db,
+    batch,
+    board,
+    sources: await sourcesById(db),
+    llm: options.llm ?? PROVIDER_FUNCTIONS[batch.provider],
+    auditorLlm: options.llm ?? (batch.auditor_provider ? PROVIDER_FUNCTIONS[batch.auditor_provider] : undefined),
+  };
   const wasDone = batch.status === "concluido";
   if (!wasDone) await setBatchStatus(db, batchId, "rodando");
 

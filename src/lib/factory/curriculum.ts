@@ -99,6 +99,22 @@ export function matchNode(text: string, nodes: CurriculumNode[], areaId?: AreaId
   return best?.node ?? null;
 }
 
+/** Candidatos de assunto para um enunciado, para a IA escolher entre poucos. */
+export function rankNodes<T extends Pick<CurriculumNode, "topic" | "subtopic" | "area_id">>(text: string, nodes: T[], limit = 14): T[] {
+  const words = keywords(text);
+  const area = guessArea(text);
+  return nodes
+    .map((node) => {
+      const keys = keywords(`${node.topic} ${node.subtopic ?? ""}`);
+      let hit = 0;
+      for (const key of keys) if (words.has(key)) hit += 1;
+      return { node, score: (keys.size ? hit / keys.size : 0) + hit * 0.1 + (node.area_id === area ? 0.15 : 0) };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((s) => s.node);
+}
+
 const AREA_KEYS: [AreaId, string[]][] = [
   ["go", ["gestante", "gestacao", "gravida", "puerpera", "parto", "menstrua", "contracep", "vaginal", "utero", "mamografia"]],
   ["pediatria", ["lactente", "crianca", "recem nascido", "escolar", "pre escolar", "meses de idade", "anos de idade e a mae"]],

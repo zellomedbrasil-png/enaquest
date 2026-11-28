@@ -1,9 +1,11 @@
 // Fábrica contra o Supabase local: orçamento, cache, auditoria, revisão, publicação e fechamento por RLS.
 // Usa o modelo simulado (ou um falso), sem chamar nada de fora, e apaga o que cria.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runJobs } from "../../scripts/factory/deepen";
 import { runBatch } from "../../scripts/factory/pipeline";
 import { simulated, type Llm } from "../../scripts/factory/providers";
 import { seed } from "../../scripts/factory/seed";
+import { bankRow } from "../../scripts/factory/study";
 import * as jobs from "@/lib/factory/jobs";
 import * as store from "@/lib/factory/store";
 import { createUser, db } from "./helpers";
@@ -212,7 +214,7 @@ describe("provas, fila de trabalhos e fechamento", () => {
     expect(await jobs.enqueue(db(), "comentar", targets)).toBe(2);
     expect(await jobs.enqueue(db(), "comentar", targets)).toBe(0);
     expect(await jobs.enqueue(db(), "classificar", [targets[0]])).toBe(1);
-    const claimed = await jobs.claimJob(db());
+    const claimed = await jobs.claimJob(db(), targets);
     expect(claimed!.kind).toBe("classificar");
     expect(claimed!.status).toBe("rodando");
     await jobs.finishJob(db(), claimed!.id, "concluido");
@@ -233,5 +235,69 @@ describe("provas, fila de trabalhos e fechamento", () => {
       const { data, error } = await client.from(table).select("*").limit(1);
       expect(error !== null || data!.length === 0).toBe(true);
     }
+  });
+});
+
+describe("aprofundamento de uma questão de referência", () => {
+  const stem = `Paciente de 58 anos com hipertensão arterial procura a unidade para consulta de retorno (${Date.now()}). Qual é a conduta?`;
+  let bankId = "";
+
+  beforeAll(async () => {
+    const { data } = await db()
+      .from("factory_bank")
+      .insert({ stem, options: ["Manter", "Trocar", "Suspender", "Encaminhar", "Internar"], correct_index: 1, board_id: "enare", stem_hash: `teste-${Date.now()}` })
+      .select("id")
+      .single();
+    bankId = data!.id;
+  });
+
+  afterAll(async () => {
+    const { data: jobRows } = await db().from("factory_jobs").select("id, result").eq("target_id", bankId);
+    const derived = (jobRows ?? []).map((j: { result: { batch?: string } | null }) => j.result?.batch).filter(Boolean) as string[];
+    for (const id of derived) {
+      await db().from("factory_calls").delete().eq("batch_id", id);
+      await db().from("factory_batches").delete().eq("id", id);
+    }
+    await db().from("factory_calls").delete().in("job_id", (jobRows ?? []).map((j: { id: string }) => j.id));
+    await db().from("factory_jobs").delete().eq("target_id", bankId);
+    await db().from("factory_bank").delete().eq("id", bankId);
+  });
+
+  it("sem conferente, classifica e comenta, mas o comentário fica esperando", async () => {
+    await jobs.enqueue(db(), "classificar", [bankId]);
+    await jobs.enqueue(db(), "comentar", [bankId], { derive: 1 });
+    await runJobs(db(), { models: { draft: simulated, check: null }, targets: [bankId], log: () => {} });
+    const row = await bankRow(db(), bankId);
+    expect(row.area_id).toBeTruthy();
+    expect(["auto", "duvida"]).toContain(row.class_status);
+    expect(row.comment_status).toBe("rascunho");
+    expect(row.comment!.distractors).toHaveLength(4);
+    const { data } = await db().from("factory_jobs").select("status").eq("target_id", bankId).eq("kind", "comentar").single();
+    expect(data!.status).toBe("aguardando_conferencia");
+  });
+
+  it("com conferente, confere, cria a unidade e o lote de derivadas", async () => {
+    await jobs.retryJobs(db(), "aguardando_conferencia", [bankId]);
+    const check: Llm = (request) =>
+      request.stage === "resolucao_cega"
+        ? Promise.resolve({ text: JSON.stringify({ answer_index: 1, confident: true, other_defensible: [], stem_problem: null }), inputTokens: 1, outputTokens: 1, costUsd: 0 })
+        : simulated(request);
+    await runJobs(db(), { models: { draft: simulated, check }, targets: [bankId], log: () => {} });
+    const row = await bankRow(db(), bankId);
+    expect(row.comment_status).toBe("conferido");
+    expect(row.unit_id).toBeTruthy();
+    const { data } = await db().from("factory_jobs").select("status, result").eq("target_id", bankId).eq("kind", "derivar").single();
+    expect(data!.status).toBe("concluido");
+  });
+
+  it("conferente que discorda do gabarito marca divergência", async () => {
+    await db().from("factory_bank").update({ comment_status: "rascunho", correct_index: 3 }).eq("id", bankId);
+    await jobs.enqueue(db(), "comentar", [bankId]);
+    const check: Llm = (request) =>
+      request.stage === "resolucao_cega"
+        ? Promise.resolve({ text: JSON.stringify({ answer_index: 0, confident: true, other_defensible: [], stem_problem: null }), inputTokens: 1, outputTokens: 1, costUsd: 0 })
+        : simulated(request);
+    await runJobs(db(), { models: { draft: simulated, check }, targets: [bankId], log: () => {} });
+    expect((await bankRow(db(), bankId)).comment_status).toBe("divergente");
   });
 });

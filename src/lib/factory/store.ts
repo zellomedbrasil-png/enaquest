@@ -51,6 +51,7 @@ export type Batch = {
   provider: Provider;
   author_model: string;
   auditor_model: string;
+  auditor_provider: Provider | null;
   budget_usd: number;
   paid_authorized: boolean;
   status: "fila" | "rodando" | "pausado" | "concluido" | "cancelado";
@@ -86,7 +87,15 @@ export type Item = {
 export const ITEM_COLUMNS =
   "id, batch_id, position, slug, plan, unit_id, status, audit_status, content, version, estimated_cost, real_cost, attempts, error, review_note, medical_review, reviewer_id, published_question_id, updated_at";
 
-export type Settings = { daily_limit_usd: number; monthly_limit_usd: number; price_input_usd: number; price_output_usd: number };
+export type Settings = {
+  daily_limit_usd: number;
+  monthly_limit_usd: number;
+  price_input_usd: number;
+  price_output_usd: number;
+  draft_model: string;
+  check_model: string;
+  job_limit_usd: number;
+};
 
 // ---------- Cadastros ----------
 
@@ -368,19 +377,25 @@ export type NewBatch = {
   budgetUsd: number;
   paidAuthorized: boolean;
   createdBy?: string | null;
+  /** Provedor do auditor quando é diferente do autor (ex.: autor local, conferência paga). */
+  auditorProvider?: Provider | null;
+  /** Só estas unidades (questões derivadas de um assunto). */
+  unitIds?: string[];
 };
 
 export async function createBatch(db: Db, input: NewBatch): Promise<Batch> {
   if (!input.areas.length) throw new FactoryError("Escolha pelo menos uma área.");
   if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 500) throw new FactoryError("Quantidade entre 1 e 500.");
-  if (input.provider === "openrouter" && (!input.paidAuthorized || input.budgetUsd <= 0)) {
+  const paid = input.provider === "openrouter" || input.auditorProvider === "openrouter";
+  if (paid && (!input.paidAuthorized || input.budgetUsd <= 0)) {
     throw new FactoryError("Lote pago precisa de autorização explícita e de um teto maior que zero.");
   }
   const boards = await listBoards(db);
   const board = boards.find((b) => b.id === input.boardId);
   if (!board) throw new FactoryError("Banca não encontrada.");
 
-  const units = await listUnits(db);
+  const all = await listUnits(db);
+  const units = input.unitIds ? all.filter((u) => input.unitIds!.includes(u.id)) : all;
   const risks = await fetchAll<{ id: string; risk: "normal" | "alto" }>((a, b) => db.from("factory_curriculum").select("id, risk").range(a, b));
   const riskOf = new Map(risks.map((r) => [r.id, r.risk]));
   const used = await fetchAll<{ unit_id: string | null }>((a, b) =>
@@ -415,8 +430,9 @@ export async function createBatch(db: Db, input: NewBatch): Promise<Batch> {
         provider: input.provider,
         author_model: input.authorModel,
         auditor_model: input.auditorModel,
-        budget_usd: input.provider === "openrouter" ? input.budgetUsd : 0,
-        paid_authorized: input.provider === "openrouter" && input.paidAuthorized,
+        auditor_provider: input.auditorProvider ?? null,
+        budget_usd: paid ? input.budgetUsd : 0,
+        paid_authorized: paid && input.paidAuthorized,
         created_by: input.createdBy ?? null,
       })
       .select("*")
@@ -651,17 +667,22 @@ export async function exportItems(db: Db, filter: ItemFilter): Promise<Exportabl
 // ---------- Orçamento e números ----------
 
 export async function getSettings(db: Db): Promise<Settings> {
-  const row = await must<Settings>(db.from("factory_settings").select("daily_limit_usd, monthly_limit_usd, price_input_usd, price_output_usd").single());
+  const row = await must<Settings>(
+    db.from("factory_settings").select("daily_limit_usd, monthly_limit_usd, price_input_usd, price_output_usd, draft_model, check_model, job_limit_usd").single(),
+  );
   return {
     daily_limit_usd: Number(row.daily_limit_usd),
     monthly_limit_usd: Number(row.monthly_limit_usd),
     price_input_usd: Number(row.price_input_usd),
     price_output_usd: Number(row.price_output_usd),
+    draft_model: row.draft_model,
+    check_model: row.check_model,
+    job_limit_usd: Number(row.job_limit_usd),
   };
 }
 
-export async function saveSettings(db: Db, settings: Settings) {
-  if (Object.values(settings).some((v) => !Number.isFinite(v) || v < 0)) throw new FactoryError("Valores precisam ser zero ou positivos.");
+export async function saveSettings(db: Db, settings: Partial<Settings>) {
+  if (Object.values(settings).some((v) => typeof v === "number" && (!Number.isFinite(v) || v < 0))) throw new FactoryError("Valores precisam ser zero ou positivos.");
   await must(db.from("factory_settings").update({ ...settings, updated_at: new Date().toISOString() }).eq("id", true));
 }
 
