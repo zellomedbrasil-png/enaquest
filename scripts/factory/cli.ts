@@ -2,11 +2,11 @@
 //
 //   npm run fabrica -- semear
 //   npm run fabrica -- lote --nome="Piloto" --banca=enamed --areas=clinica,pediatria,go --quantidade=100
-//   npm run fabrica -- worker [--lote=<id>] [--max=10]
+//   npm run fabrica -- worker [--uma-vez] [--lote=<id>] [--max=10]   (sem --uma-vez fica ligado)
 //   npm run fabrica -- status
 //   npm run fabrica -- importar prova.pdf --banca=enamed [--gabarito=gabarito.txt]
 //   npm run fabrica -- exportar --lote=<id> [--formato=jsonl|lote] [--status=rascunho,aprovado] --saida=arquivo
-import { execFileSync, execSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
@@ -16,6 +16,8 @@ import { formatOf, ingest, parseAnswerKey } from "../../src/lib/factory/ingest";
 import { batchSummaries, createBatch, exportItems, getSpend, retryFailed, saveImport, setBatchStatus, type Db } from "../../src/lib/factory/store";
 import { sha256 } from "../../src/lib/factory/text";
 import { AREA_IDS, PROVIDERS, type AreaId, type Provider } from "../../src/lib/factory/types";
+import { heartbeat } from "../../src/lib/factory/jobs";
+import { pdfToText, runJobs } from "./deepen";
 import { pendingBatches, runBatch } from "./pipeline";
 import { seed } from "./seed";
 
@@ -45,9 +47,7 @@ function connect(): Db {
 }
 
 function readDocument(file: string): string {
-  if (file.toLowerCase().endsWith(".pdf")) {
-    return execFileSync("python", ["scripts/factory/pdf_text.py", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  }
+  if (file.toLowerCase().endsWith(".pdf")) return pdfToText(file);
   return readFileSync(file, "utf8");
 }
 
@@ -84,14 +84,30 @@ async function main() {
   }
 
   if (command === "worker") {
-    const ids = batchId ? [batchId] : await pendingBatches(db);
-    if (!ids.length) console.log("Nada na fila.");
-    for (const id of ids) {
-      console.log(`\nLote ${id}`);
-      const status = await runBatch(db, id, { max: option("max") ? Number(option("max")) : undefined });
-      console.log(`Situação: ${status}`);
+    const max = option("max") ? Number(option("max")) : undefined;
+    // Fica ligado esperando trabalho; com --uma-vez (ou um lote) processa o que há e sai.
+    const once = flag("uma-vez") || Boolean(batchId);
+    const beat = setInterval(() => void heartbeat(db, "trabalhando").catch(() => {}), 30_000);
+    try {
+      for (;;) {
+        await heartbeat(db, null);
+        let worked = batchId ? 0 : await runJobs(db, { max });
+        const ids = batchId ? [batchId] : await pendingBatches(db);
+        for (const id of ids) {
+          console.log(`\nLote ${id}`);
+          const status = await runBatch(db, id, { max });
+          console.log(`Situação: ${status}`);
+          worked += 1;
+        }
+        if (once) {
+          if (!worked) console.log("Nada na fila.");
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, worked ? 1_000 : 10_000));
+      }
+    } finally {
+      clearInterval(beat);
     }
-    return;
   }
 
   if (command === "pausar" || command === "retomar" || command === "cancelar") {

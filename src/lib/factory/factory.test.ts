@@ -7,7 +7,7 @@ import { blockTexts, overallStatus, similarityAudit, structureAudit } from "./au
 import { analyzeStyle, DEFAULT_BOARDS } from "./boards";
 import { guessArea, splitTheme } from "./curriculum";
 import { toJsonl, toLot, toRecord, type ExportableItem } from "./export";
-import { ingest, parseAnswerKey, parseCsv } from "./ingest";
+import { ingest, parseAnswerKey, parseCsv, parseExam } from "./ingest";
 import { planBatch } from "./planner";
 
 const reference = loadReference();
@@ -153,6 +153,59 @@ describe("ingestão", () => {
     expect(result.questions[0].options).toHaveLength(4);
     expect(result.questions[0].options[3]).toBe("Prescrever antibiótico.");
     expect(result.questions[0].correct_index).toBe(0);
+  });
+  const alternatives = (letters = "ABCD", style = (l: string) => `${l}) `) => [...letters].map((l) => `${style(l)}Opção ${l} do caso.`).join("\n");
+  const stem = (n: number) => `Paciente número ${n} procura a unidade com febre há dois dias. Qual é a conduta?`;
+
+  it("entende numeração '1.' sem se confundir com lista no enunciado", () => {
+    const text = `1. ${stem(1)}
+Achados:
+1. Febre alta.
+2. Tosse seca.
+${alternatives()}
+2. ${stem(2)}
+${alternatives("ABCDE", (l) => `(${l}) `)}
+`;
+    const { questions, errors } = parseExam(text, parseAnswerKey("1 B  2 ANULADA"));
+    expect(errors).toEqual([]);
+    expect(questions.map((q) => [q.number, q.options.length, q.key, q.annulled])).toEqual([
+      [1, 4, "B", false],
+      [2, 5, null, true],
+    ]);
+    expect(questions[0].stem).toContain("Tosse seca.");
+  });
+  it("lê 'Questão 01 -' com gabarito no fim do caderno", () => {
+    const block = (n: string) => `Questão ${n} - ${stem(Number(n))}
+${alternatives("ABCD", (l) => `${l}. `)}`;
+    const { questions } = parseExam(`${block("01")}
+${block("02")}
+${block("03")}
+GABARITO
+01 A
+02 C
+03 D
+`);
+    expect(questions.map((q) => q.key)).toEqual(["A", "C", "D"]);
+    expect(questions[2].options[3]).toBe("Opção D do caso.");
+  });
+  it("aceita uma questão colada sem número, com o gabarito na própria colagem", () => {
+    const { questions } = parseExam(`${stem(9)}
+(A) Um. (B) Dois. (C) Três. (D) Quatro. (E) Cinco.
+Gabarito: letra E
+`);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]).toMatchObject({ number: null, key: "E" });
+    expect(questions[0].options).toHaveLength(5);
+    expect(questions[0].warnings).toEqual([]);
+  });
+  it("tira cabeçalho repetido entre páginas", () => {
+    const page = (n: number) => `PROVA DE RESIDENCIA 2024
+${n}) ${stem(n)}
+${alternatives()}
+`;
+    const { questions } = parseExam([page(1), page(2), page(3)].join(""));
+    expect(questions).toHaveLength(3);
+    expect(questions.every((q) => !q.options.join(" ").includes("PROVA DE"))).toBe(true);
   });
   it("mede o estilo sem IA", () => {
     const stats = analyzeStyle([{ stem: "Paciente atendido na UBS com dengue. Qual é a conduta?", area_id: "clinica" }]);

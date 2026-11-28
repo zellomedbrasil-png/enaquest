@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { importLot } from "../../../scripts/content/import";
 import type { Source } from "../../../scripts/pipeline/schema";
 import { analyzeStyle } from "./boards";
-import type { CurriculumNode } from "./curriculum";
+import { guessArea, type CurriculumNode } from "./curriculum";
 import { overallStatus, similarityAudit, structureAudit, type Audit } from "./audit";
 import { toLot, type ExportableItem } from "./export";
 import type { IngestFormat, IngestResult } from "./ingest";
@@ -18,7 +18,7 @@ import {
   type Plan,
   type Provider,
 } from "./types";
-import { sha256, slugify, type CorpusEntry } from "./text";
+import { sha256, slugify, stemHash, type CorpusEntry } from "./text";
 
 export type Db = SupabaseClient;
 
@@ -216,6 +216,134 @@ export async function saveImport(
   await must(db.from("factory_imports").update({ imported, duplicates }).eq("id", row.id));
   if (input.boardId) await refreshBoardStats(db, input.boardId);
   return { id: row.id, imported, duplicates, errors: result.errors.length };
+}
+
+/** Questão lida, aguardando conferência. */
+export type DraftQuestion = {
+  number: number | null;
+  stem: string;
+  options: string[];
+  correct_index: number | null;
+  annulled: boolean;
+  warnings: string[];
+};
+
+export type ImportRecord = {
+  id: string;
+  filename: string;
+  format: IngestFormat;
+  status: "extraindo" | "revisar" | "confirmado" | "descartado" | "erro";
+  source_kind: SourceKind;
+  board_id: string | null;
+  exam_id: string | null;
+  parsed: DraftQuestion[] | null;
+  errors: { at: string; message: string }[];
+  storage_path: string | null;
+  key_text: string | null;
+  imported: number;
+  duplicates: number;
+  created_at: string;
+};
+
+export const IMPORT_COLUMNS =
+  "id, filename, format, status, source_kind, board_id, exam_id, parsed, errors, storage_path, key_text, imported, duplicates, created_at";
+
+export const getImport = (db: Db, id: string) => must<ImportRecord | null>(db.from("factory_imports").select(IMPORT_COLUMNS).eq("id", id).maybeSingle());
+
+export async function createDraftImport(
+  db: Db,
+  input: {
+    filename: string;
+    format: IngestFormat;
+    hash: string;
+    boardId: string | null;
+    examId: string | null;
+    sourceKind: SourceKind;
+    status: "extraindo" | "revisar";
+    parsed?: DraftQuestion[];
+    errors?: { at: string; message: string }[];
+    original?: string | null;
+    storagePath?: string | null;
+    keyText?: string | null;
+  },
+): Promise<string> {
+  const row = await must<{ id: string }>(
+    db
+      .from("factory_imports")
+      .insert({
+        filename: input.filename,
+        format: input.format,
+        sha256: input.hash,
+        board_id: input.boardId,
+        exam_id: input.examId,
+        source_kind: input.sourceKind,
+        status: input.status,
+        parsed: input.parsed ?? null,
+        errors: (input.errors ?? []).slice(0, 500),
+        original: input.original ?? null,
+        storage_path: input.storagePath ?? null,
+        key_text: input.keyText ?? null,
+      })
+      .select("id")
+      .single(),
+  );
+  return row.id;
+}
+
+/** Quais enunciados já existem no banco de referência. */
+export async function knownStems(db: Db, hashes: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let i = 0; i < hashes.length; i += 200) {
+    const rows = await must<{ stem_hash: string }[]>(db.from("factory_bank").select("stem_hash").in("stem_hash", hashes.slice(i, i + 200)));
+    for (const row of rows) found.add(row.stem_hash);
+  }
+  return found;
+}
+
+/** Grava no banco as questões conferidas. Devolve os ids novos, para entrarem na fila de aprofundamento. */
+export async function confirmImport(db: Db, importId: string, questions: DraftQuestion[]) {
+  const source = await getImport(db, importId);
+  if (!source) throw new FactoryError("Importação não encontrada.");
+  if (source.status !== "revisar") throw new FactoryError("Esta importação não está aguardando conferência.");
+  if (!questions.length) throw new FactoryError("Marque pelo menos uma questão.");
+  for (const q of questions) {
+    const label = q.number ? `Questão ${q.number}` : "Questão colada";
+    if (q.stem.trim().split(/\s+/).length < 5) throw new FactoryError(`${label}: enunciado curto demais.`);
+    if (q.options.length < 4 || q.options.length > 5) throw new FactoryError(`${label}: são 4 ou 5 alternativas.`);
+    if (q.correct_index !== null && (q.correct_index < 0 || q.correct_index >= q.options.length)) throw new FactoryError(`${label}: gabarito fora das alternativas.`);
+  }
+
+  const exam = source.exam_id ? await must<{ year: number | null; options_count: number | null }>(db.from("factory_exams").select("year, options_count").eq("id", source.exam_id).single()) : null;
+  const records = questions.map((q) => ({
+    import_id: source.id,
+    exam_id: source.exam_id,
+    board_id: source.board_id,
+    source_kind: source.source_kind,
+    year: exam?.year ?? null,
+    number: q.number,
+    area_id: guessArea(q.stem),
+    stem: q.stem.trim(),
+    options: q.options.map((o) => o.trim()),
+    correct_index: q.annulled ? null : q.correct_index,
+    annulled: q.annulled,
+    stem_hash: stemHash(q.stem),
+  }));
+  const unique = [...new Map(records.map((r) => [r.stem_hash, r])).values()];
+  const inserted: { id: string }[] = [];
+  for (let i = 0; i < unique.length; i += 500) {
+    inserted.push(
+      ...(await must<{ id: string }[]>(db.from("factory_bank").upsert(unique.slice(i, i + 500), { onConflict: "stem_hash", ignoreDuplicates: true }).select("id"))),
+    );
+  }
+  const duplicates = records.length - inserted.length;
+  await must(db.from("factory_imports").update({ status: "confirmado", imported: inserted.length, duplicates, parsed: null }).eq("id", importId));
+  // O formato da prova é o que a maioria das questões mostra.
+  if (exam && !exam.options_count) {
+    const five = unique.filter((r) => r.options.length === 5).length;
+    await must(db.from("factory_exams").update({ options_count: five > unique.length / 2 ? 5 : 4 }).eq("id", source.exam_id!));
+  }
+  if (source.board_id) await refreshBoardStats(db, source.board_id);
+  return { ids: inserted.map((r) => r.id), imported: inserted.length, duplicates };
 }
 
 export async function refreshBoardStats(db: Db, boardId: string) {

@@ -3,6 +3,9 @@
 import { AREA_IDS, type AreaId } from "./types";
 import { guessArea } from "./curriculum";
 import { normalize, stemHash } from "./text";
+import { parseExam } from "./exam-text";
+
+export { parseAnswerKey, parseExam } from "./exam-text";
 
 export type ImportedQuestion = {
   number: number | null;
@@ -12,6 +15,7 @@ export type ImportedQuestion = {
   area_id: AreaId;
   theme: string | null;
   year: number | null;
+  annulled: boolean;
   stem_hash: string;
 };
 export type IngestResult = { questions: ImportedQuestion[]; errors: { at: string; message: string }[]; duplicates: number };
@@ -59,11 +63,13 @@ function normalizeRecord(raw: Raw): ImportedQuestion | string {
   const official = raw.official as Raw | undefined;
   const number = Number(first(raw, "number", "numero", "question_number") ?? official?.number);
   const year = Number(first(raw, "year", "ano"));
+  const annulled = Boolean(official?.annulled ?? raw.annulled ?? raw.anulada);
   return {
+    annulled,
     number: Number.isInteger(number) && number > 0 ? number : null,
     stem,
     options,
-    correct_index: official?.annulled ? null : toIndex(first(raw, "correct_index", "gabarito", "answer", "resposta"), options.length),
+    correct_index: annulled ? null : toIndex(first(raw, "correct_index", "gabarito", "answer", "resposta"), options.length),
     area_id: (AREA_IDS as readonly string[]).includes(area) ? (area as AreaId) : guessArea(`${area} ${stem}`),
     theme: (first(raw, "theme", "tema", "assunto") as string | undefined) ?? null,
     year: Number.isInteger(year) && year > 1990 && year < 2100 ? year : null,
@@ -107,40 +113,13 @@ export function parseCsv(text: string): Raw[] {
   return body.map((r) => Object.fromEntries(keys.map((k, i) => [k, r[i]?.trim() ?? ""])));
 }
 
-/** Gabarito em texto: "1 A", "01-B", "Questão 2: C". */
-export function parseAnswerKey(text: string): Map<number, string> {
-  const key = new Map<number, string>();
-  for (const match of text.matchAll(/(?:^|\s)(?:quest[ãa]o\s*)?(\d{1,3})\s*[-.):]?\s*([A-E])(?=\s|$|[,;])/gim)) {
-    key.set(Number(match[1]), match[2].toUpperCase());
-  }
-  return key;
-}
-
-/** Texto corrido de prova (PDF extraído): "QUESTÃO 1", enunciado, alternativas "A) ..." ou "(A) ...". */
+/** Texto corrido de prova (PDF extraído ou colado), já no formato dos demais registros. */
 export function parseExamText(text: string, answerKey = new Map<number, string>()): { records: Raw[]; errors: { at: string; message: string }[] } {
-  const records: Raw[] = [];
-  const errors: { at: string; message: string }[] = [];
-  const parts = text.split(/^\s*QUEST[ÃA]O\s+(\d{1,3})\b.*$/gim);
-  for (let i = 1; i < parts.length; i += 2) {
-    const number = Number(parts[i]);
-    const body = parts[i + 1] ?? "";
-    const marks = [...body.matchAll(/^\s*(?:\(([A-E])\)|([A-E])\)|([A-E])\s*$)\s*/gm)];
-    const ordered = marks.filter((m, index) => (m[1] ?? m[2] ?? m[3]) === "ABCDE"[index]);
-    if (ordered.length < 4) {
-      errors.push({ at: `questão ${number}`, message: "Não encontrei as alternativas em ordem." });
-      continue;
-    }
-    const stem = body.slice(0, ordered[0].index).replace(/\s+/g, " ").trim();
-    const options = ordered.map((m, index) =>
-      body
-        .slice(m.index! + m[0].length, ordered[index + 1]?.index ?? body.length)
-        .replace(/\s+/g, " ")
-        .trim(),
-    );
-    records.push({ number, stem, options, gabarito: answerKey.get(number) ?? "" });
-  }
-  if (!records.length && !errors.length) errors.push({ at: "arquivo", message: 'Nenhum marcador "QUESTÃO n" encontrado.' });
-  return { records, errors };
+  const parsed = parseExam(text, answerKey);
+  return {
+    records: parsed.questions.map((q) => ({ number: q.number, stem: q.stem, options: q.options, gabarito: q.key ?? "", annulled: q.annulled })),
+    errors: parsed.errors,
+  };
 }
 
 export function ingest(text: string, format: IngestFormat, answerKey?: Map<number, string>): IngestResult {

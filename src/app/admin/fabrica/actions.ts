@@ -6,9 +6,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { DEFAULT_BOARDS } from "@/lib/factory/boards";
-import { formatOf, ingest, parseAnswerKey } from "@/lib/factory/ingest";
 import * as store from "@/lib/factory/store";
-import { sha256, slugify } from "@/lib/factory/text";
+import { slugify } from "@/lib/factory/text";
 import { AREA_IDS, BoardProfileSchema, PROVIDERS, UnitSchema } from "@/lib/factory/types";
 import { requireEditor } from "@/lib/server/session";
 import { admin } from "@/lib/supabase/admin";
@@ -187,29 +186,5 @@ export async function saveBoardAction(form: FormData) {
       custom: existing?.custom ?? true,
     });
     return `Perfil ${id} gravado.`;
-  });
-}
-
-export async function importAction(form: FormData) {
-  await requireEditor();
-  await run(`${BASE}/importar`, async () => {
-    const file = form.get("file");
-    if (!(file instanceof File) || !file.size) throw new store.FactoryError("Escolha um arquivo.");
-    if (file.size > 900_000) throw new store.FactoryError("Pelo painel, até 900 KB. Arquivo maior: npm run fabrica -- importar.");
-    const format = formatOf(file.name);
-    if (!format || format === "pdf") throw new store.FactoryError("Pelo painel: JSON, JSONL, CSV ou TXT. PDF: npm run fabrica -- importar.");
-    const content = await file.text();
-    const key = text(form, "key");
-    const result = ingest(content, format, key ? parseAnswerKey(key) : undefined);
-    const saved = await store.saveImport(admin(), {
-      filename: file.name,
-      format,
-      hash: sha256(content),
-      original: content,
-      originalPath: null,
-      boardId: text(form, "board") || null,
-      result,
-    });
-    return `${saved.imported} importadas, ${saved.duplicates} repetidas, ${saved.errors} com erro.`;
   });
 }

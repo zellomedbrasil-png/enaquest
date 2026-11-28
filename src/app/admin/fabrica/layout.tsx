@@ -9,7 +9,7 @@ const LINKS = [
   ["/admin/fabrica/novo", "Novo lote"],
   ["/admin/fabrica/conhecimento", "Conhecimento"],
   ["/admin/fabrica/bancas", "Bancas"],
-  ["/admin/fabrica/importar", "Importar"],
+  ["/admin/fabrica/entrada", "Colar e importar"],
 ] as const;
 
 export default async function FactoryLayout({ children }: { children: React.ReactNode }) {

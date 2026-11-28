@@ -70,3 +70,25 @@ test("editor cria o lote, revisa os quatro blocos, publica e exporta", async ({ 
   await expect(page.getByRole("link", { name })).toBeVisible();
   await expect(page.getByText("1 publicadas").first()).toBeVisible();
 });
+
+test("editor cola uma questão, confere e grava no banco de referência", async ({ page }) => {
+  const user = await signUp(page);
+  await db.from("profiles").update({ role: "editor" }).eq("id", user.id);
+  const marker = `colagem-${Date.now()}`;
+  const stem = `Paciente de 40 anos do caso ${marker} procura a unidade com febre há dois dias. Qual é a conduta?`;
+  try {
+    await page.goto("/admin/fabrica/entrada");
+    await page.getByLabel("Texto (uma ou várias, com as alternativas)").fill(`${stem}\nA) Um.\nB) Dois.\nC) Três.\nD) Quatro.\nE) Cinco.\nGabarito: C`);
+    await page.getByRole("button", { name: "Ler e conferir" }).first().click();
+    await expect(page.getByText("1 questões lidas")).toBeVisible();
+    await page.getByRole("checkbox", { name: "Classificar e comentar com IA depois de gravar" }).uncheck();
+    await page.getByRole("button", { name: "Gravar no banco" }).click();
+    await expect(page.getByRole("status")).toContainText("1 gravadas");
+    const { data } = await db.from("factory_bank").select("options, correct_index, source_kind").eq("stem", stem).single();
+    expect(data).toMatchObject({ correct_index: 2, source_kind: "colada" });
+    expect(data!.options).toHaveLength(5);
+  } finally {
+    await db.from("factory_bank").delete().eq("stem", stem);
+    await db.from("factory_imports").delete().like("filename", `Colagem: %${marker.slice(0, 8)}%`);
+  }
+});
