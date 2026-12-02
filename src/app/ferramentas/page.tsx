@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { LEVEL_TEST_SIZE } from "@/lib/study/level-test";
 import { SiteFooter } from "@/components/SiteFooter";
 import { currentUser } from "@/lib/server/session";
 import { MarketingHeader } from "../MarketingHeader";
@@ -8,7 +9,7 @@ import s from "./tools.module.css";
 
 export const metadata: Metadata = {
   title: "Ferramentas grátis para o ENAMED e o ENARE",
-  description: "Teste de nível com 10 questões e plano de estudo semana a semana até a prova. Grátis e sem cadastro.",
+  description: `Teste de nível com ${LEVEL_TEST_SIZE} questões e plano de estudo semana a semana até a prova. Grátis e sem cadastro.`,
 };
 
 export default async function ToolsPage() {
@@ -29,7 +30,7 @@ export default async function ToolsPage() {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9" /></svg>
             </span>
             <h2>Teste de nível</h2>
-            <p>10 questões no estilo da prova, sorteadas no peso de cada área. Correção na hora e seu retrato por área no final.</p>
+            <p>{LEVEL_TEST_SIZE} questões no estilo da prova, com correção na hora e acertos por área no final.</p>
             <span className={s.go}>Fazer o teste →</span>
           </Link>
           <Link href="/ferramentas/plano-de-estudo" className={s.tool}>

@@ -28,7 +28,7 @@ const ExtrasCheckSchema = z.object({
 });
 
 function material(question: LotQuestion, sourceText: string) {
-  const letters = "ABCD";
+  const letters = "ABCDE";
   return [
     `<questao>`,
     question.stem,

@@ -1,5 +1,6 @@
 import "server-only";
 import { admin } from "@/lib/supabase/admin";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { todayBR } from "@/lib/game/streak";
 import { addDays, buildAgenda, type AgendaDay } from "@/lib/study/agenda";
 import { scheduleCard } from "@/lib/study/srs";
@@ -43,15 +44,19 @@ export async function reviewAgenda(userId: string): Promise<AgendaDay[]> {
 
 /** Questões que podem entrar em rodada, com o que os filtros do Treino precisam. */
 export async function playablePool(): Promise<PoolQuestion[]> {
-  const { data } = await admin()
-    .from("questions")
-    .select("id, area_id, theme, difficulty, official_exam_id, images")
-    .eq("status", "published")
-    .in("license", PLAYABLE_LICENSES)
-    .eq("annulled", false)
-    .is("outdated_note", null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return ((data ?? []) as any[]).map((q) => ({
+  const rows = await fetchAll<any>((from, to) =>
+    admin()
+      .from("questions")
+      .select("id, area_id, theme, difficulty, official_exam_id, images")
+      .eq("status", "published")
+      .in("license", PLAYABLE_LICENSES)
+      .eq("annulled", false)
+      .is("outdated_note", null)
+      .order("id")
+      .range(from, to),
+  );
+  return rows.map((q) => ({
     id: q.id,
     area_id: q.area_id,
     theme: q.theme,

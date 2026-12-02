@@ -1,5 +1,6 @@
 import "server-only";
 import { admin } from "@/lib/supabase/admin";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { todayBR } from "@/lib/game/streak";
 import {
   buildDayPlan,
@@ -40,14 +41,19 @@ type Pool = { id: string; area_id: string }[];
 /** O que a pessoa ainda pode responder: questões novas e questões cuja última resposta foi errada. */
 async function studyPools(userId: string, day: string): Promise<{ fresh: Pool; wrongNotDue: string[] }> {
   const db = admin();
-  const [{ data: pool }, { data: history }, { data: cards }, dailyIds] = await Promise.all([
-    db
-      .from("questions")
-      .select("id, area_id")
-      .eq("status", "published")
-      .in("license", PLAYABLE_LICENSES)
-      .eq("annulled", false)
-      .is("outdated_note", null),
+  const [pool, { data: history }, { data: cards }, dailyIds] = await Promise.all([
+    fetchAll<Pool[number]>((from, to) =>
+      db
+        .from("questions")
+        .select("id, area_id")
+        .eq("status", "published")
+        .in("license", PLAYABLE_LICENSES)
+        .eq("annulled", false)
+        .is("outdated_note", null)
+        .neq("track_id", "residencia")
+        .order("id")
+        .range(from, to),
+    ),
     db.from("answers").select("question_id, is_correct, created_at").eq("user_id", userId).order("created_at"),
     db.from("srs_cards").select("question_id, due").eq("user_id", userId).lte("due", new Date().toISOString()),
     getDailyIds(day),
@@ -58,7 +64,7 @@ async function studyPools(userId: string, day: string): Promise<{ fresh: Pool; w
   for (const row of history ?? []) last.set(row.question_id, row.is_correct);
   // Erros que já voltaram na revisão ficam no bloco de revisão, para não contar duas vezes.
   const dueNow = new Set((cards ?? []).map((c: { question_id: string }) => c.question_id));
-  const playable = ((pool ?? []) as Pool).filter((q) => !plantao.has(q.id));
+  const playable = pool.filter((q) => !plantao.has(q.id));
   return {
     fresh: playable.filter((q) => !last.has(q.id)),
     wrongNotDue: playable.filter((q) => last.get(q.id) === false && !dueNow.has(q.id)).map((q) => q.id),

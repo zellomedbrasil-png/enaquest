@@ -14,6 +14,8 @@ Crie um arquivo `.env.local` na raiz do projeto com as variáveis abaixo. Ele nu
 | `STRIPE_PRICE_ID` | Preço mensal de R$ 29 | Painel da Stripe > Produtos |
 | `CRON_SECRET` | Protege a virada semanal das ligas | Gere um texto aleatório longo |
 | `ANTHROPIC_API_KEY` | Só para gerar conteúdo em lote. O app do aluno não usa | Console da Anthropic |
+| `OPENROUTER_API_KEY` | Gerador diário e lotes pagos da fábrica (`docs/fabrica.md`) | Painel do OpenRouter |
+| `OLLAMA_URL` | Endereço do modelo local da fábrica, se não for o padrão `http://127.0.0.1:11434` | Ollama |
 
 Para o ambiente local, `node scripts/setup-env.mjs` cria o `.env.local` com os valores do Supabase local. As chaves da Stripe são preenchidas por você.
 

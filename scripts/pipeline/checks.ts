@@ -13,12 +13,12 @@ const hold = (stage: string, reason: string): Verdict => ({ ok: false, hold: tru
 type Question = Pick<Draft, "stem" | "exams" | "options" | "correct_index">;
 
 export async function blindSolve(question: Question, model = CHECK_MODEL) {
-  const options = question.options.map((o, i) => `${"ABCD"[i]}. ${o}`).join("\n");
+  const options = question.options.map((o, i) => `${"ABCDE"[i]}. ${o}`).join("\n");
   const exams = question.exams ? `\n${JSON.stringify(question.exams)}` : "";
   return structured(
     model,
     BlindAnswerSchema,
-    "Você é um médico experiente respondendo a uma prova. Responda com base nas diretrizes brasileiras vigentes. Índices de 0 a 3.",
+    "Você é um médico experiente respondendo a uma prova. Responda com base nas diretrizes brasileiras vigentes. Índices a partir de 0.",
     `${question.stem}${exams}\n\n${options}`,
     "high",
   );
@@ -48,7 +48,7 @@ async function safetyReview(question: Draft) {
 export function judgeBlind(blind: z.infer<typeof BlindAnswerSchema> | null, correct: number, stage: string, strict: boolean): Verdict {
   const fail = strict ? discard : hold;
   if (!blind) return hold(stage, "Sem resposta do verificador.");
-  if (blind.answer_index !== correct) return fail(stage, `Respondeu ${"ABCD"[blind.answer_index] ?? "?"}, gabarito ${"ABCD"[correct]}.`);
+  if (blind.answer_index !== correct) return fail(stage, `Respondeu ${"ABCDE"[blind.answer_index] ?? "?"}, gabarito ${"ABCDE"[correct]}.`);
   if (blind.other_defensible.length) return fail(stage, "Mais de uma alternativa pode ser defendida.");
   if (blind.stem_problem) return fail(stage, blind.stem_problem);
   if (!blind.confident) return hold(stage, "O verificador acertou, mas sem segurança.");

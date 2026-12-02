@@ -25,10 +25,12 @@
     "content:official": "tsx scripts/pipeline/official.ts",
     "content:assemble": "tsx scripts/content/assemble-official.ts",
     "dev:publish-pilot": "tsx scripts/dev-publish-pilot.ts",
+    "dev:editor": "node scripts/dev-editor-code.mjs",
     "dev:make-admin": "tsx scripts/dev-make-admin.ts",
     "materiais:extrair": "python scripts/materiais/extrair.py",
     "materiais:enviar": "tsx scripts/materiais/enviar.ts",
-    "materiais:classificar": "tsx scripts/materiais/classificar.ts"
+    "materiais:classificar": "tsx scripts/materiais/classificar.ts",
+    "fabrica": "tsx scripts/factory/cli.ts"
   },
   "dependencies": {
     "@stripe/react-stripe-js": "^7.0.1",

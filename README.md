@@ -52,8 +52,18 @@ O GitHub Actions roda `npm run content:diario` todo dia às 6h (Brasília): esco
 - Para trocar modelos ou quantidade, crie as variáveis `QUESTOES_MODELO_AUTOR`, `QUESTOES_MODELO_VERIFICADOR`, `QUESTOES_MODELO_SEGUNDA_OPINIAO` e `QUESTOES_POR_DIA` na aba Variables.
 - Para rodar na hora: Actions > Questões diárias > Run workflow.
 
+## Fábrica de questões
+
+Produção em lotes com modelo local, auditoria, teto de gasto, revisão e publicação em `/admin/fabrica`. Guia em `docs/fabrica.md`.
+
+```bash
+npm run fabrica -- semear
+npm run fabrica -- worker
+```
+
 ## Documentos
 
+- `docs/fabrica.md`: EnaQuest Factory.
 - `docs/matriz-enamed-2026.md`: análise do caderno oficial.
 - `docs/piloto-001-relatorio.md`: como o piloto foi feito e o que revisar.
 - `docs/variaveis-de-ambiente.md`: chaves necessárias.
