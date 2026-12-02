@@ -1,3 +1,5 @@
+import Link from "next/link";
+import styles from "./inbox.module.css";
 import { markReviewedAction, publishQuestionAction, retireQuestionAction } from "@/app/actions";
 import { QuestionImages } from "@/components/QuestionView";
 import { getInbox, type InboxQuestion } from "@/lib/server/editorial";
@@ -5,40 +7,32 @@ import { LETTERS } from "@/lib/ui/labels";
 
 type Kind = "attention" | "quarantined" | "unreviewed";
 
+const queues = {
+  attention: { title: "Aguardando publicação", lead: "Estas questões estão fora do ar. Confira o conteúdo e decida quais liberar para os alunos." },
+  quarantined: { title: "Publicação suspensa", lead: "Estas questões saíram do ar após denúncias ou inconsistências nas respostas. Confira o motivo antes de republicar." },
+  unreviewed: { title: "Revisão médica", lead: "Estas questões já estão no ar. Confira o conteúdo para registrar a revisão médica." },
+};
+
+function reasonText(reason: string) {
+  return reason.replace(/^segunda_opiniao:\s*/i, "Segunda avaliação · ")
+    .replace(/^resolucao_cega:\s*/i, "Resolução independente · ")
+    .replace(/^checagem:\s*/i, "Conferência · ");
+}
+
 function QuestionCard({ question, kind }: { question: InboxQuestion; kind: Kind }) {
   return (
-    <article className="card">
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
-        <strong style={{ marginRight: "auto" }}>
-          {question.theme}
-          {question.official_number ? ` · questão ${question.official_number} da prova` : ""}
-        </strong>
-        {question.lot_id && <span className="pill">{question.lot_id}</span>}
-        <span className="pill">{question.area_id}</span>
-        {question.risk_level === "alto" && (
-          <span className="pill" style={{ color: "var(--bad)" }}>
-            Alto risco
-          </span>
-        )}
-        {question.annulled && (
-          <span className="pill" style={{ color: "var(--bad)" }}>
-            Anulada
-          </span>
-        )}
-      </div>
-      {question.hold_reason && (
-        <div className="alert alert-error" style={{ marginBottom: 8 }}>
-          {question.hold_reason}
-        </div>
-      )}
-      {kind === "attention" && !question.hold_reason && (
-        <p className="muted" style={{ fontSize: 14, marginBottom: 8 }}>
-          Importada sem publicar.
-        </p>
-      )}
-
-      <details>
-        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Ver questão e gabarito</summary>
+    <details className={styles.question}>
+      <summary>
+        <span className={styles.preview}>
+          <strong>{question.theme}{question.official_number ? ` · Questão ${question.official_number}` : ""}</strong>
+          <span className={styles.excerpt}>{question.stem}</span>
+          {question.hold_reason && <span className={styles.warning}>{reasonText(question.hold_reason)}</span>}
+          {question.risk_level === "alto" && <span className={styles.warning}>Alto risco</span>}
+          {question.annulled && <span className={styles.warning}>Questão anulada</span>}
+        </span>
+        <span className={styles.inspect}>Conferir</span>
+      </summary>
+      <div className={styles.body}>
         <p className="stem" style={{ marginTop: 8 }}>
           {question.stem}
         </p>
@@ -91,86 +85,67 @@ function QuestionCard({ question, kind }: { question: InboxQuestion; kind: Kind 
             </a>
           </p>
         )}
-      </details>
+        <p className={styles.origin}>Área · {question.area_id}{question.lot_id && ` · Lote ${question.lot_id}`}</p>
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10, alignItems: "center" }}>
         {kind !== "unreviewed" && (
           <form action={publishQuestionAction}>
             <input type="hidden" name="id" value={question.id} />
-            <button className="btn btn-primary btn-sm">Publicar</button>
+            <button className="btn btn-primary btn-sm">{kind === "quarantined" ? "Republicar para os alunos" : "Publicar para os alunos"}</button>
           </form>
         )}
         {kind !== "attention" && (
           <form action={markReviewedAction}>
             <input type="hidden" name="id" value={question.id} />
-            <button className="btn btn-ghost btn-sm">Revisei: está certa</button>
+            <button className="btn btn-ghost btn-sm">Registrar revisão médica</button>
           </form>
         )}
+        <details className={styles.retire}><summary>{kind === "unreviewed" ? "Tirar do ar" : "Arquivar questão"}</summary>
         <form action={retireQuestionAction} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <input type="hidden" name="id" value={question.id} />
-          <input name="reason" className="input" style={{ width: 200 }} placeholder="Motivo (opcional)" aria-label="Motivo para retirar" />
-          <button className="btn btn-danger btn-sm">Retirar</button>
-        </form>
-      </div>
-    </article>
+          <input name="reason" className="input" maxLength={500} placeholder="Motivo (opcional)" aria-label="Motivo para retirar" />
+          <button className="btn btn-danger btn-sm">Confirmar retirada</button>
+        </form></details>
+      </div></div>
+    </details>
   );
 }
 
-function Section({ title, lead, items, total, kind, empty }: { title: string; lead: string; items: InboxQuestion[]; total: number; kind: Kind; empty: string }) {
+// Os testes de banco criam estes dois formatos de questão com slug exclusivo.
+function isTestExample(question: InboxQuestion) {
+  if (!/^teste-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(question.slug)) return false;
+  return (question.theme === "Tema de teste" && question.stem === `Enunciado de teste ${question.slug}. Qual é a conduta?`)
+    || (question.theme === "Questão de teste" && /^Enunciado de teste \d+\. Qual é a alternativa marcada como correta\?$/.test(question.stem));
+}
+
+export default async function AdminHome({ searchParams }: { searchParams: Promise<{ fila?: string }> }) {
+  const [inbox, query] = await Promise.all([getInbox(), searchParams]);
+  const kind: Kind = query.fila === "quarantined" || query.fila === "unreviewed" ? query.fila : "attention";
+  const items = inbox[kind];
+  const examples = items.filter(isTestExample);
+  const editorial = items.filter(question => !isTestExample(question));
   return (
-    <section style={{ display: "grid", gap: 8 }}>
-      <h2 style={{ fontSize: 20 }}>
-        {title} ({total})
-      </h2>
-      <p className="muted" style={{ fontSize: 14.5 }}>
-        {lead}
-      </p>
-      {items.map((question) => (
-        <QuestionCard key={question.id} question={question} kind={kind} />
-      ))}
-      {items.length === 0 && <p className="dim">{empty}</p>}
-      {total > items.length && (
-        <p className="dim" style={{ fontSize: 14 }}>
-          Mostrando {items.length} de {total}. Resolva estas para ver as próximas.
-        </p>
+    <div className={styles.inbox}>
+      <h1>Pendências editoriais</h1>
+      <nav aria-label="Filas editoriais" className={styles.queues}>
+        {(Object.keys(queues) as Kind[]).map((key) => (
+          <Link key={key} href={key === "attention" ? "/admin" : `/admin?fila=${key}`} aria-current={key === kind ? "page" : undefined}>
+            {queues[key].title} <span>{inbox.counts[key]}</span>
+          </Link>
+        ))}
+      </nav>
+      <p className={styles.lead}>{queues[kind].lead}{kind === "quarantined" && <> <Link href="/admin/moderacao">Consultar denúncias</Link></>}</p>
+      <section className={styles.list} aria-label={queues[kind].title}>
+        {editorial.map(question => <QuestionCard key={question.id} question={question} kind={kind} />)}
+        {!editorial.length && <p className={styles.empty}>{examples.length ? "Esta lista contém apenas exemplos de teste." : "Nenhuma questão nesta fila."}</p>}
+      </section>
+      {examples.length > 0 && (
+        <details className={styles.examples}>
+          <summary>Exemplos de teste ({examples.length})</summary>
+          <div className={styles.list}>{examples.map(question => <QuestionCard key={question.id} question={question} kind={kind} />)}</div>
+        </details>
       )}
-    </section>
-  );
-}
-
-export default async function AdminHome() {
-  const { attention, quarantined, unreviewed, counts } = await getInbox();
-  return (
-    <div style={{ display: "grid", gap: 22 }}>
-      <div className="adm-note">
-        As questões que passam nas checagens automáticas vão ao ar sozinhas, com o selo &quot;Verificada por IA&quot;. Aqui aparece só o que precisa de você.
-        Para corrigir uma questão, edite o lote e rode <code>npm run content:publicar</code> de novo: a versão nova substitui a antiga. {counts.published} no ar,{" "}
-        {counts.reviewed} revisadas por médico.
-      </div>
-      <Section
-        title="Precisa de olho"
-        lead="Ficaram fora do ar porque alguma checagem levantou dúvida. Publique se estiver certa, ou retire."
-        items={attention}
-        total={counts.attention}
-        kind="attention"
-        empty="Nada esperando."
-      />
-      <Section
-        title="Em quarentena"
-        lead="Saíram do ar sozinhas por denúncias de alunos ou estatística de acerto incoerente. Os detalhes das denúncias estão em Moderação."
-        items={quarantined}
-        total={counts.quarantined}
-        kind="quarantined"
-        empty="Nenhuma questão em quarentena."
-      />
-      <Section
-        title="No ar sem revisão médica"
-        lead="As mais novas primeiro, incluindo as do gerador diário (lote diario-AAAA-MM-DD). Quando ler uma questão inteira e ela estiver certa, marque como revisada: ela ganha o selo de revisada por médico. Se estiver errada, retire."
-        items={unreviewed}
-        total={counts.unreviewed}
-        kind="unreviewed"
-        empty="Todas as questões no ar já foram revisadas."
-      />
+      {inbox.counts[kind] > items.length && <p className={styles.origin}>Exibindo as {items.length} questões mais recentes de {inbox.counts[kind]}.</p>}
     </div>
   );
 }
