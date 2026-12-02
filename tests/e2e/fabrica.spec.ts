@@ -173,9 +173,10 @@ doc.save(sys.argv[1])
   let importId = "";
   try {
     await page.goto("/admin/fabrica/entrada");
+    await page.getByRole("group", { name: "Formato de entrada" }).getByRole("button", { name: "Enviar PDF" }).click();
     await page.locator('input[name="pdf"]').setInputFiles(file);
     await page.locator("form").filter({ has: page.locator('input[name="pdf"]') }).getByLabel("Gabarito").fill("1 A 2 B 3 C 4 ANULADA");
-    await page.getByRole("button", { name: "Enviar PDF" }).click();
+    await page.locator("form").filter({ has: page.locator('input[name="pdf"]') }).getByRole("button", { name: "Enviar PDF" }).click();
     await page.waitForURL(/entrada\/[0-9a-f-]{36}/);
     importId = page.url().match(/entrada\/([0-9a-f-]{36})/)![1];
     execSync("npm run -s fabrica -- worker --uma-vez", { stdio: "ignore", timeout: 90_000 });
@@ -195,5 +196,37 @@ doc.save(sys.argv[1])
       await db.from("factory_jobs").delete().eq("target_id", importId);
       await db.from("factory_imports").delete().eq("id", importId);
     }
+  }
+});
+
+test("aprovação em massa preserva alterações concorrentes e enfileira somente os comentários aprovados", async ({ page }) => {
+  const user = await signUp(page);
+  const marker = `massa-${user.id}`;
+  const ids: string[] = [];
+  try {
+    await db.from("profiles").update({ role: "editor" }).eq("id", user.id).throwOnError();
+    for (const n of [1, 2, 3]) {
+      const { data } = await db.from("factory_bank").insert({
+        stem: `${marker} ${n}`, options: ["A", "B", "C", "D"], correct_index: 0,
+        stem_hash: `${marker}-${n}`, comment: { quick: "Comentário de teste." }, comment_status: "conferido",
+      }).select("id").single().throwOnError();
+      ids.push(data!.id);
+    }
+    await page.goto("/admin/fabrica/revisao/lote?tipo=banco");
+    const all = page.getByRole("checkbox", { name: /Selecionar esta página/ });
+    await all.check();
+    await all.uncheck();
+    for (const n of [1, 2, 3]) await page.getByRole("checkbox", { name: `${marker} ${n}` }).check();
+    await db.from("factory_bank").update({ comment_status: "divergente", updated_at: new Date().toISOString() }).eq("id", ids[2]).throwOnError();
+    await page.getByRole("button", { name: "Aprovar selecionadas (3)" }).click();
+    await expect(page.getByRole("status")).toContainText("2 de 3 aprovadas");
+    const { data: jobs } = await db.from("factory_jobs").select("target_id").eq("kind", "unidade").in("target_id", ids).throwOnError();
+    expect(jobs!.map(j => j.target_id).sort()).toEqual(ids.slice(0, 2).sort());
+  } finally {
+    if (ids.length) {
+      await db.from("factory_jobs").delete().in("target_id", ids);
+      await db.from("factory_bank").delete().in("id", ids);
+    }
+    await db.auth.admin.deleteUser(user.id);
   }
 });

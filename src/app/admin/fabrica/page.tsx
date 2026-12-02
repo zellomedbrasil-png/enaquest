@@ -1,3 +1,5 @@
+import { Icon } from "@/components/StudyIcons";
+import styles from "./factory.module.css";
 import Link from "next/link";
 import { jobCounts, workerState } from "@/lib/factory/jobs";
 import { reviewHref, reviewQueue } from "@/lib/factory/review";
@@ -22,27 +24,32 @@ export default async function FactoryHome({ searchParams }: { searchParams: Quer
   ]);
   const waiting = counts.pendente + counts.rodando;
   const divergent = queue.filter((e) => e.reason === "Conferente discordou").length;
-  const kpi = (value: string | number, label: string) => (
-    <li className="kpi" style={{ gridTemplateColumns: "1fr" }}>
-      <span className="kpi-value">{value}</span>
-      <span className="kpi-label">{label}</span>
-    </li>
-  );
+  const metrics = [
+    { label: "Em revisão", value: queue.length },
+    { label: "Divergências", value: divergent },
+    { label: "Trabalhos na fila", value: waiting },
+    { label: "Gasto no mês", value: usd(spend.month), detail: `Teto de ${usd(settings.monthly_limit_usd)}` },
+  ];
 
   return (
-    <div style={{ display: "grid", gap: 14 }}>
+    <div className={styles.dashboard}>
       <Messages query={query} />
-
-      <ul className="kpi-grid" aria-label="Situação">
-        {kpi(queue.length, "esperando sua revisão")}
-        {kpi(divergent, "com divergência do conferente")}
-        {kpi(waiting, "trabalhos na fila")}
-        {kpi(usd(spend.month), `gasto no mês (teto ${usd(settings.monthly_limit_usd)})`)}
-      </ul>
-
+      <section className={styles.hero}>
+        <div className={styles.heroCopy}>
+          <h2>{queue.length ? "Questões para revisar" : "Entrada de questões"}</h2>
+          <p>{queue.length ? `${queue.length} ${queue.length === 1 ? "questão aguarda" : "questões aguardam"} sua decisão editorial.` : "Cole uma questão ou envie uma prova para conferência."}</p>
+          <div className={styles.heroActions}>
+            {queue.length > 0 && <Link href={reviewHref(queue[0])} className={styles.importButton}>Começar a revisar <Icon name="right" size={16} /></Link>}
+            <Link href="/admin/fabrica/entrada" className={queue.length ? styles.heroLink : styles.importButton}>Colar ou importar</Link>
+          </div>
+        </div>
+        <div className={styles.art} aria-hidden="true">
+          <div className={styles.sheet}><i /><i /><b /><b /><b /></div>
+        </div>
+      </section>
       {!worker.alive && (waiting > 0 || counts.aguardando_conferencia > 0) && (
         <div className="alert alert-error">
-          O worker está parado e há trabalho esperando. No computador: <code>npm run fabrica -- worker</code>
+          Processamento parado com trabalho na fila. <Link className={styles.textLink} href="/admin/fabrica/custos">Como retomar</Link>
         </div>
       )}
       {counts.aguardando_conferencia > 0 && (
@@ -57,16 +64,6 @@ export default async function FactoryHome({ searchParams }: { searchParams: Quer
         </div>
       )}
 
-      <section className="card" style={{ display: "grid", gap: 8 }}>
-        <h2 style={{ fontSize: 18 }}>Trazer questões</h2>
-        <p className="muted">Cole uma questão ou envie uma prova. A fábrica classifica, comenta e aprende o assunto.</p>
-        <div>
-          <Link href="/admin/fabrica/entrada" className="btn btn-primary btn-sm">
-            Colar ou importar
-          </Link>
-        </div>
-      </section>
-
       {imports.length > 0 && (
         <section className="card" style={{ display: "grid", gap: 6 }}>
           <h2 style={{ fontSize: 18 }}>Leituras para conferir</h2>
@@ -78,32 +75,37 @@ export default async function FactoryHome({ searchParams }: { searchParams: Quer
         </section>
       )}
 
-      <section className="card" style={{ display: "grid", gap: 8 }}>
-        <h2 style={{ fontSize: 18 }}>Revisar</h2>
+      <section className={styles.queue}>
+        <header className={styles.queueHead}>
+          <h2>Próximas na fila</h2>
+          <Link href="/admin/fabrica/revisao/lote">Aprovação em massa <Icon name="right" size={16} /></Link>
+
+        </header>
         {queue.length ? (
-          <>
-            <ul style={{ display: "grid", gap: 6 }}>
-              {queue.slice(0, 6).map((entry) => (
-                <li key={entry.id}>
-                  <span className="pill">{entry.reason}</span> <Link href={reviewHref(entry)}>{entry.label}…</Link>
-                </li>
-              ))}
-            </ul>
-            <div>
-              <Link href={reviewHref(queue[0])} className="btn btn-primary btn-sm">
-                Começar a revisar ({queue.length})
-              </Link>
-            </div>
-          </>
-        ) : (
-          <p className="dim">Fila vazia.</p>
-        )}
+          <ul>
+            {queue.slice(0, 3).map((entry) => (
+              <li key={`${entry.kind}-${entry.id}`}>
+                <Link href={reviewHref(entry)} className={styles.queueRow}>
+                  <span className={styles.rowIcon}><Icon name={entry.kind === "item" ? "marker" : "book"} size={18} /></span>
+                  <span className={styles.summary}><small>{entry.reason}</small><span>{entry.label || "Questão sem enunciado"}{entry.label.length === 90 && "…"}</span></span>
+                  <Icon name="chevron" size={16} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : <p className={styles.note}>Nenhuma questão aguardando revisão.</p>}
         {(approved.count ?? 0) > 0 && (
-          <p className="muted">
-            {approved.count} geradas aprovadas e ainda não publicadas, em <Link href="/admin/fabrica/producao">Produção</Link>.
-          </p>
+          <p className={styles.note}>{approved.count} questões geradas aguardam publicação em <Link href="/admin/fabrica/producao">Produção</Link>.</p>
         )}
       </section>
+      <details className={styles.workPanel}><summary>Indicadores da fábrica</summary>
+      <dl className={styles.metrics} aria-label="Situação da fábrica">
+        {metrics.map(({ label, value, detail }) => (
+          <div key={label}><dt>{label}</dt><dd>{value}</dd>{detail && <small>{detail}</small>}</div>
+        ))}
+      </dl>
+
+      </details>
     </div>
   );
 }

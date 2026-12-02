@@ -538,6 +538,7 @@ export async function editItem(db: Db, itemId: string, content: unknown, userId:
   const item = await getItem(db, itemId);
   if (!item?.content) throw new FactoryError("Item sem conteúdo.");
   if (item.status === "publicado") throw new FactoryError("Item já publicado. Retire pelo painel editorial antes de editar.");
+  if (["pendente", "gerando"].includes(item.status)) throw new FactoryError("O worker está preparando uma nova questão.");
   const parsed = FactoryQuestionSchema.safeParse(content);
   if (!parsed.success) throw new FactoryError(`Formato inválido: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`);
   const next = { ...parsed.data, slug: item.slug, board_id: item.content.board_id };
@@ -574,6 +575,7 @@ export async function reviewItem(
     if (item.audit_status === "pendente") throw new FactoryError("Falta a resolução às cegas. Rode o worker antes de aprovar.");
     if (item.audit_status === "alerta" && !input.acknowledgeAlerts) throw new FactoryError("Há alertas: confirme que você os leu.");
   }
+  if (!["rascunho", "reprovado", "aprovado"].includes(item.status)) throw new FactoryError("Questão fora da revisão editorial.");
   await must(
     db
       .from("factory_items")

@@ -1,3 +1,4 @@
+import styles from "../factory.module.css";
 import Link from "next/link";
 import { listBoards } from "@/lib/factory/store";
 import { AREA_IDS, AREA_NAMES } from "@/lib/factory/types";
@@ -73,10 +74,19 @@ export default async function BankPage({ searchParams }: { searchParams: Query }
     </label>
   );
 
+  const advancedCount = Object.entries(filters).filter(([key, val]) => key !== "q" && val).length;
   return (
-    <div style={{ display: "grid", gap: 12 }}>
+    <div className={styles.dashboard}>
       <Messages query={query} />
-      <form className="card" style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", alignItems: "end" }}>
+      <form key={self} className={styles.workPanel}>
+        <h2>Buscar no banco</h2>
+        <div className={styles.searchBar}>
+          <input type="search" className="input" aria-label="Texto do enunciado" name="q" defaultValue={filters.q} placeholder="Buscar por trecho do enunciado" />
+          <button className="btn btn-primary btn-sm">Buscar</button>
+        </div>
+        <details open={advancedCount > 0} className={styles.disclosure}>
+          <summary>Filtros{advancedCount > 0 && ` (${advancedCount} ativos)`}</summary>
+          <div className={styles.fieldGrid}>
         {choose("banca", "Banca", [["", "Todas"], ...boards.map((b): [string, string] => [b.id, b.name])])}
         <label className="label" style={{ display: "grid", gap: 4 }}>
           Ano
@@ -86,20 +96,19 @@ export default async function BankPage({ searchParams }: { searchParams: Query }
         {choose("classificacao", "Classificação", [["", "Todas"], ...Object.entries(CLASS_LABEL)])}
         {choose("comentario", "Comentário", [["", "Todos"], ...Object.entries(COMMENT_LABEL)])}
         {choose("origem", "Origem", [["", "Provas e colagens"], ["prova", "Provas"], ["colada", "Coladas"], ["acervo", "Acervo do projeto"], ["tudo", "Tudo"]])}
-        <label className="label" style={{ display: "grid", gap: 4 }}>
-          Texto do enunciado
-          <input className="input" name="q" defaultValue={filters.q} />
-        </label>
-        <button className="btn btn-ghost btn-sm">Filtrar</button>
+          </div>
+          <button className="btn btn-ghost btn-sm">Aplicar filtros</button>
+        </details>
+        {(filters.q || advancedCount > 0) && <Link className={styles.textLink} href="/admin/fabrica/banco">Limpar busca e filtros</Link>}
       </form>
 
-      <p className="muted">{total} questões</p>
+      <h2 className={styles.sectionTitle}>Resultados <small>{total}</small></h2>
 
-      <form action={bulkAction} style={{ display: "grid", gap: 8 }}>
+      <form action={bulkAction} className={styles.bankList}>
         <input type="hidden" name="back" value={self} />
         {rows.length > 0 && (
-          <div className="card" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <span style={{ marginRight: "auto" }}>Com as marcadas:</span>
+          <div className={styles.bulkBar}>
+            <span style={{ marginRight: "auto" }}>Questões selecionadas</span>
             <button className="btn btn-ghost btn-sm" name="action" value="classificar">
               Classificar
             </button>
@@ -112,7 +121,7 @@ export default async function BankPage({ searchParams }: { searchParams: Query }
           </div>
         )}
         {rows.map((row) => (
-          <article key={row.id} className="card" style={{ display: "grid", gridTemplateColumns: "28px 1fr", gap: 8 }}>
+          <article key={row.id} className={styles.bankRow}>
             <input type="checkbox" name="id" value={row.id} aria-label={`Marcar: ${row.stem.slice(0, 60)}`} />
             <div style={{ display: "grid", gap: 4 }}>
               <Link href={`/admin/fabrica/revisao?t=banco&id=${row.id}`}>{row.stem.length > 170 ? `${row.stem.slice(0, 170)}…` : row.stem}</Link>
@@ -128,7 +137,7 @@ export default async function BankPage({ searchParams }: { searchParams: Query }
             </div>
           </article>
         ))}
-        {!rows.length && <p className="dim">Nada com esses filtros.</p>}
+        {!rows.length && <p className="dim">Nenhuma questão encontrada. Altere a busca ou os filtros.</p>}
       </form>
 
       <p style={{ display: "flex", gap: 8, justifyContent: "space-between" }}>

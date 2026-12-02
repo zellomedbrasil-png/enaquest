@@ -176,11 +176,12 @@ export async function processItem(ctx: Context, item: Item): Promise<{ status: "
     db.from("factory_items").select("stem").eq("unit_id", unit.id).neq("id", item.id).not("stem", "is", null).limit(3),
   );
 
-  let best: { question: FactoryQuestion; structure: Audit; similar: Audit; notes: string[] } | null = null;
-  let feedback: string | null = null;
+  const avoid = siblings.map(s => s.stem);
+  if (item.content) avoid.unshift(item.content.stem);
+  let feedback = item.content ? "Crie outro caso para este objetivo, com um enunciado e alternativas diferentes." : null;
   let lastReason = "";
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-    const { system, prompt } = buildPrompt(board, unit, item.plan, siblings.map((s) => s.stem), feedback);
+    const { system, prompt } = buildPrompt(board, unit, item.plan, avoid, feedback && `Tentativa ${attempt}. ${feedback}`);
     const answer = await callModel(
       ctx,
       item.id,
@@ -202,33 +203,35 @@ export async function processItem(ctx: Context, item: Item): Promise<{ status: "
     }
     const structure = structureAudit(assembled.question, board.options_count);
     const similar = similarityAudit(assembled.question.stem, corpus);
-    const candidate = { question: assembled.question, structure, similar, notes: assembled.notes };
-    const problems = [
-      ...((structure.details.problems as string[] | undefined) ?? []),
-      ...(similar.result === "bloqueio" ? ["O caso ficou parecido demais com uma questão existente: mude paciente, cenário e dados."] : []),
-    ];
-    if (!best || structure.result !== "bloqueio") best = candidate;
-    if (!problems.length) break;
-    lastReason = problems.join(" ");
-    feedback = lastReason;
+    const audits: Audit[] = [{ ...structure, details: { ...structure.details, notes: assembled.notes } }, similar];
+    const reasons: string[] = [];
+    if (structure.result !== "ok") {
+      reasons.push(...(structure.details.problems as string[]), ...(structure.details.warnings as string[] ?? []));
+    }
+    if (similar.result !== "ok") reasons.push("Caso semelhante ao acervo. Mude o cenário, o paciente e os achados.");
+    if (structure.result === "ok" && similar.result === "ok") {
+      const blind = await blindAudit(ctx, item.id, assembled.question);
+      audits.push(blind);
+      if (blind.result !== "ok") reasons.push("A resolução independente não confirmou uma única resposta segura. " + JSON.stringify(blind.details));
+    }
+    const passed = audits.length === 3 && audits.every(a => a.result === "ok");
+    if (passed || attempt === ATTEMPTS) {
+      const version = await saveContent(db, item.id, assembled.question, item.version || attempt > 1 ? "substituição automática" : "geração");
+      const audit = await saveAudits(db, item.id, version, audits);
+      const status = passed ? "rascunho" : "erro";
+      lastReason = reasons.join(" ").slice(0, 400);
+      await must(db.from("factory_items").update({
+        status, error: passed ? null : `Limite de ${ATTEMPTS} tentativas. ${lastReason}`,
+      }).eq("id", item.id));
+      await recordItemCost(db, item.id);
+      return { status, audit, reason: lastReason };
+    }
+    avoid.unshift(assembled.question.stem);
+    feedback = `Gere outra questão sobre o objetivo. ${reasons.join(" ").slice(0, 650)}`;
   }
-
-  if (!best) {
-    await must(db.from("factory_items").update({ status: "erro", error: lastReason.slice(0, 500) }).eq("id", item.id));
-    await recordItemCost(db, item.id);
-    return { status: "erro", reason: lastReason };
-  }
-
-  const blind = await blindAudit(ctx, item.id, best.question);
-  const version = await saveContent(db, item.id, best.question, "geração");
-  const audit = await saveAudits(db, item.id, version, [
-    { ...best.structure, details: { ...best.structure.details, notes: best.notes } },
-    best.similar,
-    blind,
-  ]);
-  await must(db.from("factory_items").update({ status: "rascunho", error: null }).eq("id", item.id));
+  await must(db.from("factory_items").update({ status: "erro", error: lastReason.slice(0, 500) }).eq("id", item.id));
   await recordItemCost(db, item.id);
-  return { status: "rascunho", audit };
+  return { status: "erro", reason: lastReason };
 }
 
 /** Itens editados à mão ficam com a auditoria pendente até uma nova resolução às cegas. */

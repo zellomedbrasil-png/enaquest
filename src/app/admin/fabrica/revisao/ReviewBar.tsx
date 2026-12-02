@@ -2,6 +2,7 @@
 
 // Decisão e navegação da fila, por botão ou teclado: A aprova, Shift+A aprova e publica,
 // R reprova, J próxima, K anterior, E editar.
+import styles from "../factory.module.css";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { decideAction } from "./actions";
@@ -29,6 +30,9 @@ export function ReviewBar(props: {
   const send = useCallback(
     (decision: "aprovar" | "publicar" | "reprovar") => {
       if (pending || !decidable) return;
+      if (decision !== "reprovar" && needsAck && !ack) {
+        return setResult({ ok: false, message: "Leia os alertas da auditoria e marque a confirmação para aprovar." });
+      }
       if (decision === "reprovar" && !note.trim()) {
         noteRef.current?.focus();
         return setResult({ ok: false, message: "Escreva o motivo e reprove de novo." });
@@ -39,7 +43,7 @@ export function ReviewBar(props: {
         if (outcome.ok) router.push(nextHref ?? prevHref ?? "/admin/fabrica/revisao");
       });
     },
-    [pending, decidable, note, kind, id, medical, ack, router, nextHref, prevHref],
+    [pending, decidable, note, kind, id, medical, ack, needsAck, router, nextHref, prevHref],
   );
 
   useEffect(() => {
@@ -66,7 +70,8 @@ export function ReviewBar(props: {
   }, [go, send, nextHref, prevHref, canPublish]);
 
   return (
-    <section className="card" style={{ display: "grid", gap: 8 }} aria-label="Decisão">
+    <section className={styles.workPanel} aria-label="Decisão">
+      <h2>Decisão editorial</h2>
       {result && (
         <div className={`alert ${result.ok ? "alert-ok" : "alert-error"}`} role={result.ok ? "status" : "alert"}>
           {result.message}
@@ -80,7 +85,7 @@ export function ReviewBar(props: {
           </label>
           {needsAck && (
             <label>
-              <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> Li os alertas da auditoria
+              <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> Li os alertas da auditoria (obrigatório para aprovar)
             </label>
           )}
           <label>
@@ -88,27 +93,30 @@ export function ReviewBar(props: {
           </label>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => send("aprovar")}>
-              Aprovar (A)
+              Aprovar
             </button>
             {canPublish && (
-              <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => send("publicar")}>
-                Aprovar e publicar (Shift+A)
+              <button className="btn btn-ghost btn-sm" disabled={pending} onClick={() => send("publicar")}>
+                Aprovar e publicar
               </button>
             )}
             <button className="btn btn-danger btn-sm" disabled={pending} onClick={() => send("reprovar")}>
-              Reprovar (R)
+              Reprovar
             </button>
           </div>
         </>
       )}
       <div style={{ display: "flex", gap: 8, justifyContent: "space-between" }}>
         <button className="btn btn-ghost btn-sm" disabled={!prevHref} onClick={() => go(prevHref)}>
-          ← Anterior (K)
+          ← Anterior
         </button>
         <button className="btn btn-ghost btn-sm" disabled={!nextHref} onClick={() => go(nextHref)}>
-          Próxima (J) →
+          Próxima →
         </button>
       </div>
+      <details className={styles.disclosure}><summary>Atalhos de teclado</summary>
+        <p className={styles.caption}>J próxima · K anterior · E editar{decidable && " · A aprovar · R reprovar"}{canPublish && " · Shift+A aprovar e publicar"}</p>
+      </details>
     </section>
   );
 }

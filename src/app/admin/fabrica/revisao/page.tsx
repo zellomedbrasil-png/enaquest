@@ -1,3 +1,4 @@
+import styles from "../factory.module.css";
 import Link from "next/link";
 import { StudyPanel } from "@/components/StudyPanel";
 import type { CommentCheck, StoredComment } from "../../../../../scripts/factory/study";
@@ -9,7 +10,7 @@ import { requireEditor } from "@/lib/server/session";
 import { admin } from "@/lib/supabase/admin";
 import { parseSummary, parseTheory } from "@/lib/study/content";
 import { LETTERS } from "@/lib/ui/labels";
-import { Messages, type Query } from "../ui";
+import { Messages, STATUS_LABEL, type Query } from "../ui";
 import { editAction } from "./actions";
 import { ReviewBar } from "./ReviewBar";
 
@@ -38,6 +39,7 @@ type Shown = {
   needsAck: boolean;
   canPublish: boolean;
   decidable: boolean;
+  replacement?: "working" | "exhausted";
   classification?: { area_id: string | null; curriculum_id: string | null; competency_id: string | null; difficulty: string | null; annulled: boolean };
 };
 
@@ -63,6 +65,7 @@ async function loadItem(id: string): Promise<Shown | null> {
   const q: FactoryQuestion = item.content;
   const audits = (await listAudits(db, id)).filter((a) => a.version === item.version);
   return {
+    replacement: item.version > 0 && (item.status === "pendente" || item.status === "gerando") ? "working" : item.version > 0 && item.status === "erro" ? "exhausted" : undefined,
     title: `Questão gerada: ${item.plan.theme}`,
     facts: [AREA_NAMES[item.plan.area_id], item.plan.specialty, COMPETENCY_LABEL[item.plan.competency_id], DIFFICULTY_LABEL[item.plan.difficulty], `versão ${item.version}`],
     stem: q.stem,
@@ -70,9 +73,9 @@ async function loadItem(id: string): Promise<Shown | null> {
     correct: q.correct_index,
     comment: { ...q, claims: q.claims, theory: q.theory, summary: q.summary } as Comment,
     warnings: [
-      ...(item.audit_status === "bloqueado" ? [{ tone: "alert-error" as const, text: "A auditoria bloqueou. Corrija antes de aprovar." }] : []),
+      ...(item.audit_status === "bloqueado" ? [{ tone: "alert-error" as const, text: "Esta versão não passou na auditoria. Acompanhe a substituição em Produção." }] : []),
       ...(item.audit_status === "pendente" ? [{ tone: "alert-info" as const, text: "Falta a conferência pelo worker." }] : []),
-      ...(item.status !== "rascunho" ? [{ tone: "alert-info" as const, text: `Situação atual: ${item.status}.` }] : []),
+      ...(item.status !== "rascunho" ? [{ tone: "alert-info" as const, text: `Situação atual: ${STATUS_LABEL[item.status] ?? item.status}.` }] : []),
     ],
     audits: audits.map((a) => {
       const details = Object.entries(a.details)
@@ -83,7 +86,7 @@ async function loadItem(id: string): Promise<Shown | null> {
     }),
     needsAck: item.audit_status === "alerta",
     canPublish: item.status === "rascunho",
-    decidable: item.status !== "publicado",
+    decidable: ["rascunho", "reprovado", "aprovado"].includes(item.status),
   };
 }
 
@@ -181,8 +184,8 @@ async function Editor({ kind, id, shown }: { kind: QueueKind; id: string; shown:
   );
 
   return (
-    <details id="editar" className="card">
-      <summary style={{ cursor: "pointer", fontWeight: 600 }}>Editar (E)</summary>
+    <details id="editar" className={styles.workPanel}>
+      <summary>Editar questão</summary>
       <form key={id} action={editAction} style={{ display: "grid", gap: 8, marginTop: 8 }}>
         <input type="hidden" name="kind" value={kind} />
         <input type="hidden" name="id" value={id} />
@@ -265,6 +268,21 @@ export default async function ReviewPage({ searchParams }: { searchParams: Query
     );
   }
 
+  if (shown.replacement) {
+    return (
+      <section className={styles.workPanel}>
+        <h2>{shown.replacement === "working" ? "Questão em substituição" : "Tentativas de geração encerradas"}</h2>
+        <p>{shown.replacement === "working"
+          ? "O worker vai gerar e auditar outro caso para esta posição do lote."
+          : "A questão ficou fora da fila de aprovação. Consulte o resultado do lote em Produção."}</p>
+        <div className={styles.pageHead}>
+          <Link className={styles.textLink} href="/admin/fabrica/producao">Acompanhar produção</Link>
+          <Link className={styles.textLink} href="/admin/fabrica/revisao/lote">Ver questões prontas para aprovar</Link>
+        </div>
+      </section>
+    );
+  }
+
   const position = queue.findIndex((e) => e.id === current.id);
   // Questão já decidida sai da fila: a próxima passa a ser a primeira que sobrou.
   const prev = position > 0 ? queue[position - 1] : null;
@@ -273,17 +291,11 @@ export default async function ReviewPage({ searchParams }: { searchParams: Query
   return (
     <div style={{ display: "grid", gap: 12 }}>
       <Messages query={query} />
-      <p className="muted" style={{ fontSize: 14 }}>
-        {position >= 0 ? `${position + 1} de ${queue.length} na fila · ${queue[position].reason}` : `Fora da fila · ${queue.length} esperando`}
-      </p>
-      <h2 style={{ fontSize: 18 }}>{shown.title}</h2>
-      <p style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {shown.facts.map((fact, i) => (
-          <span key={i} className="pill">
-            {fact}
-          </span>
-        ))}
-      </p>
+      <header className={styles.reviewHead}>
+        <p>{position >= 0 ? `Revisão · ${position + 1} de ${queue.length} na fila · ${queue[position].reason}` : `Fora da fila · ${queue.length} esperando`}</p>
+        <div className={styles.pageHead}><h2>{shown.title}</h2><Link className={styles.textLink} href="/admin/fabrica/revisao/lote">Aprovação em massa</Link></div>
+        <p>{shown.facts.join(" · ")}</p>
+      </header>
       {shown.warnings.map((warning, i) => (
         <div key={i} className={`alert ${warning.tone}`}>
           {warning.text}
@@ -292,11 +304,11 @@ export default async function ReviewPage({ searchParams }: { searchParams: Query
 
       <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))", alignItems: "start" }}>
         <div style={{ display: "grid", gap: 12 }}>
-          <article className="card">
+          <article className={styles.workPanel}>
             <p className="stem">{shown.stem}</p>
-            <ol style={{ marginTop: 10, display: "grid", gap: 4 }}>
+            <ol className={styles.options}>
               {shown.options.map((option, i) => (
-                <li key={i} style={i === shown.correct ? { color: "var(--ok)", fontWeight: 700 } : undefined}>
+                <li key={i} data-correct={i === shown.correct || undefined}>
                   {LETTERS[i]}. {option} {i === shown.correct ? "(gabarito)" : ""}
                   {shown.comment?.distractors?.find((d) => d.index === i) && i !== shown.correct && (
                     <span className="muted" style={{ display: "block", fontSize: 13.5 }}>
@@ -312,21 +324,21 @@ export default async function ReviewPage({ searchParams }: { searchParams: Query
               </p>
             )}
             {(shown.comment?.claims?.length ?? 0) > 0 && (
-              <ul style={{ listStyle: "disc", paddingLeft: 18, fontSize: 13.5, marginTop: 8 }}>
+              <details className={styles.disclosure}><summary>Referências do comentário</summary><ul className={styles.caption}>
                 {shown.comment!.claims!.map((claim, i) => (
                   <li key={i}>
                     {claim.claim} <span className="dim">({claim.source_id}, {claim.locator})</span>
                   </li>
                 ))}
-              </ul>
+              </ul></details>
             )}
           </article>
           {shown.audits.length > 0 && (
-            <ul className="card" style={{ display: "grid", gap: 4, fontSize: 13.5 }}>
+            <details className={styles.workPanel} open={shown.needsAck || shown.warnings.some(w => w.tone === "alert-error")}><summary>Resultados da auditoria</summary><ul className={styles.caption}>
               {shown.audits.map((line, i) => (
                 <li key={i}>{line}</li>
               ))}
-            </ul>
+            </ul></details>
           )}
         </div>
         <div style={{ display: "grid", gap: 12 }}>
@@ -340,11 +352,11 @@ export default async function ReviewPage({ searchParams }: { searchParams: Query
             canPublish={shown.canPublish}
             decidable={shown.decidable}
           />
-          {shown.comment && shown.correct !== null && <StudyPanel key={`blocos-${current.id}`} reveal={asReveal(shown.correct, shown.comment)} wrong />}
+          {shown.comment && shown.correct !== null && <details className={styles.workPanel}><summary>Comentário de estudo</summary><StudyPanel key={`blocos-${current.id}`} reveal={asReveal(shown.correct, shown.comment)} wrong /></details>}
         </div>
       </div>
 
-      <Editor kind={current.kind} id={current.id} shown={shown} />
+      {shown.decidable && <Editor kind={current.kind} id={current.id} shown={shown} />}
     </div>
   );
 }

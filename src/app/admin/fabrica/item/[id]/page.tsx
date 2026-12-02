@@ -5,7 +5,8 @@ import { StudyPanel } from "@/components/StudyPanel";
 import { getItem, listAudits, must } from "@/lib/factory/store";
 import { AREA_NAMES, type FactoryQuestion } from "@/lib/factory/types";
 import { requireEditor } from "@/lib/server/session";
-import type { Reveal } from "@/lib/server/questions";
+import { StudentPreview } from "./StudentPreview";
+import { toPublicQuestion, type Reveal } from "@/lib/server/questions";
 import { admin } from "@/lib/supabase/admin";
 import { formatDateTime, LETTERS } from "@/lib/ui/labels";
 import { editItemAction, publishItemAction, reviewItemAction } from "../../actions";
@@ -30,7 +31,7 @@ const asReveal = (q: FactoryQuestion): Reveal => ({
   keyWhy: q.key_why ?? null,
   theory: q.theory ?? null,
   summary: q.summary ?? null,
-  sources: [],
+  sources: q.references.map((source) => ({ ...source, locator: q.claims.find((claim) => claim.source_id === source.id)?.locator ?? null })),
   stats: { n: 0, correctPct: null, optionPct: [] },
 });
 
@@ -48,14 +49,23 @@ export default async function ItemPage({ params, searchParams }: { params: Promi
   const db = admin();
   const item = await getItem(db, id);
   if (!item) notFound();
-  const [query, audits, versions] = await Promise.all([
-    searchParams,
+  const query = await searchParams;
+  const q = item.content;
+  const canTest = item.status === "aprovado" || item.status === "publicado";
+  if (query.modo === "aluno" && canTest && q) {
+    return (
+      <div style={{ display: "grid", gap: 16 }}>
+        <Link href={`/admin/fabrica/lote/${item.batch_id}?status=${item.status}`}>Voltar às questões do lote</Link>
+        <StudentPreview key={item.id} question={toPublicQuestion({ ...q, id: item.id, slug: item.slug })} reveal={asReveal(q)} />
+      </div>
+    );
+  }
+  const [audits, versions] = await Promise.all([
     listAudits(db, id),
     must<{ version: number; reason: string; created_at: string }[]>(
       db.from("factory_item_versions").select("version, reason, created_at").eq("item_id", id).order("version"),
     ),
   ]);
-  const q = item.content;
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
@@ -67,6 +77,7 @@ export default async function ItemPage({ params, searchParams }: { params: Promi
         <strong style={{ marginRight: "auto" }}>
           {item.position}. {item.plan.theme}
         </strong>
+        {canTest && q && <Link className="btn btn-ghost btn-sm" href={`/admin/fabrica/item/${item.id}?modo=aluno`}>Testar como aluno</Link>}
         <span className="pill">{STATUS_LABEL[item.status]}</span>
         {q && <AuditPill status={item.audit_status} />}
       </div>
@@ -137,7 +148,7 @@ export default async function ItemPage({ params, searchParams }: { params: Promi
             </ul>
           </section>
 
-          {item.status !== "publicado" && (
+          {["rascunho", "aprovado", "reprovado"].includes(item.status) && (
             <form action={reviewItemAction} className="card" style={{ display: "grid", gap: 8 }}>
               <h2 style={{ fontSize: 18 }}>Revisão</h2>
               <input type="hidden" name="id" value={item.id} />
@@ -180,7 +191,7 @@ export default async function ItemPage({ params, searchParams }: { params: Promi
             </p>
           )}
 
-          {item.status !== "publicado" && (
+          {["rascunho", "aprovado", "reprovado"].includes(item.status) && (
             <details className="card">
               <summary style={{ cursor: "pointer", fontWeight: 600 }}>Editar o conteúdo (JSON)</summary>
               <form action={editItemAction} style={{ display: "grid", gap: 8, marginTop: 8 }}>

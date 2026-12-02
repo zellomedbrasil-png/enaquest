@@ -1,6 +1,7 @@
 "use client";
 
 // Envio de PDF direto ao armazenamento privado; o worker faz a leitura.
+import styles from "../factory.module.css";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { createPdfUpload, pdfUploaded } from "./actions";
@@ -41,7 +42,7 @@ export function PdfUpload({ children }: { children: ReactNode }) {
   }
 
   return (
-    <form onSubmit={submit} className="card" style={{ display: "grid", gap: 8 }}>
+    <form onSubmit={submit} className={styles.entryForm}>
       {children}
       {state.error && (
         <div className="alert alert-error" role="alert">

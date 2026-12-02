@@ -115,6 +115,9 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
               <Link href={`/admin/fabrica/item/${item.id}`} style={{ fontWeight: 700, marginRight: "auto" }}>
                 {item.position}. {item.plan.theme}
               </Link>
+              {item.content && (item.status === "aprovado" || item.status === "publicado") && (
+                <Link className="btn btn-ghost btn-sm" href={`/admin/fabrica/item/${item.id}?modo=aluno`}>Testar como aluno</Link>
+              )}
               <span className="pill">{AREA_NAMES[item.plan.area_id]}</span>
               <span className="pill">{STATUS_LABEL[item.status]}</span>
               {item.content && <AuditPill status={item.audit_status} />}

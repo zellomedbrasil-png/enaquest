@@ -100,6 +100,27 @@ describe("produção, auditoria e publicação", () => {
     await expect(store.publishItem(db(), item.id)).rejects.toThrow(/simulação/);
   });
 
+  it("substitui um caso recusado sem gastar uma conferência com o rascunho inválido", async () => {
+    const batch = await newBatch({ quantity: 1, authorModel: randomUUID(), auditorModel: randomUUID() });
+    let drafts = 0;
+    let checks = 0;
+    const llm: Llm = async request => {
+      const answer = await simulated(request);
+      if (request.stage === "resolucao_cega") {
+        checks++;
+        if (checks === 1) return { ...answer, text: JSON.stringify({ ...JSON.parse(answer.text), confident: false }) };
+      } else if (++drafts === 1) {
+        return { ...answer, text: JSON.stringify({ ...JSON.parse(answer.text), quick: "Raso." }) };
+      }
+      return answer;
+    };
+    await runBatch(db(), batch.id, { llm, ...quiet });
+    const [item] = await itemsOf(batch.id);
+    expect([drafts, checks]).toEqual([3, 2]);
+    expect(item.status).toBe("rascunho");
+    expect(item.audit_status).toBe("passou");
+  });
+
   it("bloqueia gabarito em conflito: não aprova nem publica", async () => {
     const batch = await newBatch({ quantity: 1, provider: "ollama", authorModel: "falso-autor", auditorModel: "falso-auditor" });
     const disagreeing: Llm = async (request) => {
@@ -110,6 +131,7 @@ describe("produção, auditoria e publicação", () => {
     await runBatch(db(), batch.id, { llm: disagreeing, ...quiet });
     const [item] = await itemsOf(batch.id);
     expect(item.audit_status).toBe("bloqueado");
+    expect(item.status).toBe("erro");
     await expect(
       store.reviewItem(db(), item.id, { approve: true, reviewerId: null, note: "", acknowledgeAlerts: true, medicalReview: false }),
     ).rejects.toThrow(/bloqueou/);

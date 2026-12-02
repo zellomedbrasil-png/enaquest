@@ -1,3 +1,5 @@
+import styles from "../factory.module.css";
+import { EntryFormats } from "./EntryFormats";
 import Link from "next/link";
 import { IMPORT_COLUMNS, listBoards, must, type ImportRecord } from "@/lib/factory/store";
 import type { Board } from "@/lib/factory/types";
@@ -19,7 +21,7 @@ const STATUS: Record<ImportRecord["status"], string> = {
 /** De que prova é o material. Serve para os três jeitos de trazer questões. */
 function ExamFields({ boards }: { boards: Board[] }) {
   return (
-    <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+    <details className={styles.disclosure}><summary>Identificação da prova (opcional)</summary><div className={styles.fieldGrid}>
       <label className="label" style={{ display: "grid", gap: 4 }}>
         Banca
         <select className="select" name="board" defaultValue="">
@@ -47,15 +49,15 @@ function ExamFields({ boards }: { boards: Board[] }) {
         Caderno
         <input className="input" name="booklet" maxLength={40} />
       </label>
-    </div>
+    </div></details>
   );
 }
 
 function KeyField() {
   return (
     <label className="label" style={{ display: "grid", gap: 4 }}>
-      Gabarito, se vier separado (ex.: 1 A, 2 C, 3 ANULADA)
-      <textarea className="textarea" name="key" rows={3} />
+      Gabarito separado (opcional)
+      <textarea className="textarea" name="key" rows={2} placeholder="1 A, 2 C, 3 ANULADA" />
     </label>
   );
 }
@@ -70,13 +72,10 @@ export default async function EntryPage({ searchParams }: { searchParams: Query 
   ]);
 
   return (
-    <div style={{ display: "grid", gap: 14 }}>
+    <div className={styles.dashboard}>
       <Messages query={query} />
-      <p className="muted">Traga questões de qualquer prova. Nada entra no banco sem você conferir. Importe só o que você tem direito de usar.</p>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <h2 style={{ fontSize: 18 }}>Colar questões</h2>
-        <form action={pasteAction} className="card" style={{ display: "grid", gap: 8 }}>
+      <EntryFormats panels={[
+        <form key="texto" action={pasteAction} className={styles.entryForm}>
           <label className="label" style={{ display: "grid", gap: 4 }}>
             Texto (uma ou várias, com as alternativas)
             <textarea className="textarea" name="content" rows={10} required placeholder={"Enunciado…\nA) …\nB) …\nC) …\nD) …\nGabarito: B"} />
@@ -86,34 +85,29 @@ export default async function EntryPage({ searchParams }: { searchParams: Query 
           <div>
             <button className="btn btn-primary btn-sm">Ler e conferir</button>
           </div>
-        </form>
-      </section>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <h2 style={{ fontSize: 18 }}>Prova em PDF</h2>
-        <PdfUpload>
+        </form>,
+        <PdfUpload key="pdf">
           <label className="label" style={{ display: "grid", gap: 4 }}>
             Arquivo (até 30 MB, com texto selecionável)
             <input className="input" type="file" name="pdf" accept="application/pdf" />
           </label>
           <ExamFields boards={boards} />
           <KeyField />
-        </PdfUpload>
-      </section>
-
-      <details>
-        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Arquivo de dados (JSON, JSONL, CSV, TXT)</summary>
-        <form action={fileAction} className="card" style={{ display: "grid", gap: 8, marginTop: 8 }}>
-          <input className="input" type="file" name="file" accept=".json,.jsonl,.csv,.txt" required />
+        </PdfUpload>,
+        <form key="arquivo" action={fileAction} className={styles.entryForm}>
+          <label className="label">Arquivo JSON, JSONL, CSV ou TXT
+            <input className="input" type="file" name="file" accept=".json,.jsonl,.csv,.txt" required />
+          </label>
           <ExamFields boards={boards} />
           <KeyField />
           <div>
             <button className="btn btn-primary btn-sm">Ler e conferir</button>
           </div>
-        </form>
-      </details>
+        </form>,
+      ]} />
+      <p className={styles.caption}>Use material autorizado. Você confere as questões antes de gravá-las no banco.</p>
 
-      <h2 style={{ fontSize: 18 }}>Entradas recentes</h2>
+      <details className={styles.workPanel}><summary>Histórico de entradas</summary>
       <ul style={{ display: "grid", gap: 8 }}>
         {imports.map((row) => (
           <li key={row.id} className="card" style={{ display: "flex", gap: 8, justifyContent: "space-between", flexWrap: "wrap", alignItems: "center" }}>
@@ -133,7 +127,7 @@ export default async function EntryPage({ searchParams }: { searchParams: Query 
           </li>
         ))}
         {!imports.length && <li className="dim">Nenhuma ainda.</li>}
-      </ul>
+      </ul></details>
     </div>
   );
 }

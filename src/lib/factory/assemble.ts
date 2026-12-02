@@ -53,7 +53,7 @@ export function buildPrompt(board: Board, unit: KnowledgeUnit, plan: Plan, avoid
     "- O estudante NÃO vê o material: nunca escreva 'o material', 'o texto', 'o protocolo fornecido' ou 'conforme citado' em nenhum campo.",
     "- O enunciado descreve um paciente ou situação concreta (idade, queixa, achados) sem entregar a resposta.",
     "- Nunca cite alternativas pela letra ou pela posição (nada de 'alternativa A' ou 'a primeira opção'): elas serão embaralhadas.",
-    "Campos: quick = resposta e motivo central em até 40 palavras; key_why = por que a correta é correta, 30 a 70 palavras;",
+    "Campos: quick = resposta e motivo central em 8 a 40 palavras; key_why = por que a correta é correta, 30 a 70 palavras;",
     "steps = de 3 a 5 passos de raciocínio, na ordem em que o estudante deve pensar (método, não repetição da teoria);",
     `distractors = uma entrada para CADA uma das ${board.options_count - 1} alternativas erradas, com o índice (começando em 0) e o motivo em uma frase;`,
     "tip = macete de prova em uma frase completa de 8 a 30 palavras; pearl = armadilha clássica em uma frase completa de 8 a 40 palavras;",
