@@ -5,10 +5,8 @@ import { admin } from "@/lib/supabase/admin";
 import { fetchAll } from "@/lib/supabase/fetch-all";
 import { AppError, enforceRateLimit } from "./session";
 import { getPublicQuestions, PLAYABLE_LICENSES, type PublicQuestion } from "./questions";
+import { LEVEL_TEST_SIZE } from "@/lib/study/level-test";
 import { pickBalanced } from "./selection";
-
-/** Teste de nível aberto, sem conta: nada é gravado, só o limite de uso por visitante. */
-export const LEVEL_TEST_SIZE = 10;
 
 /** Chave de limite por visitante. O IP vira hash para não guardar o endereço. */
 async function visitorKey(): Promise<string> {
@@ -33,7 +31,11 @@ export async function startLevelTest(): Promise<{ id: string; questions: PublicQ
   if (!pool.length) throw new AppError("not_found", "O teste está indisponível no momento.");
   const id = randomUUID();
   const ids = pickBalanced(pool, areas ?? [], id, LEVEL_TEST_SIZE);
-  return { id, questions: await getPublicQuestions(ids) };
+  const questions = await getPublicQuestions(ids);
+  if (questions.length < LEVEL_TEST_SIZE) {
+    throw new AppError("not_found", "O teste está indisponível no momento.");
+  }
+  return { id, questions };
 }
 
 export type LevelCheck = { correct: boolean; correctIndex: number; quick: string };
